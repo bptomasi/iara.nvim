@@ -549,6 +549,7 @@ component containing a dot, as in `config."app.port"`.
 | `Space fm` (Lua) | `:IaraFormat` | Format with StyLua |
 | `Space mr` (Markdown) | `:IaraMarkdownToggle` | Markdown rendering on/off |
 | `Space gp` / `gs` / `gr` / `gb` | | Hunk preview / stage / reset / blame |
+| `Space gS` | | Browse changed files in the Git worktree |
 | `gd` / `gD` | | Definition / declaration (LSP) |
 | `Space D` / `Space ra` | | Type definition / rename (LSP) |
 
@@ -563,6 +564,40 @@ Oil opens an editable directory buffer in the current window. Press
 `Enter` on `..` or press `-` to go up. The parent entry is visible even
 when hidden files are off. Edit the listing and use `:write` to apply
 changes. Deleted files go to the system trash.
+
+#### Git
+
+| Key | Action |
+| --- | --- |
+| `Space gS` | Browse changed files and preview the selected file |
+| `Space gd` | Browse staged, unstaged, and conflicting hunks |
+| `Space gl` | Search commits by hash, message, or author |
+| `Space gf` | Browse the current file's history, including renames |
+| `Space gL` | Browse history for the cursor line or Visual selection |
+| `Space gB` | Compare committed changes on the current branch with a ref |
+| `Space g/` | Search added and removed lines across commit patches |
+| `Space gG` | Search text across local and remote-tracking branches |
+
+In `Space gS`, the two status columns represent the index and the
+working tree. Use `Alt-a` for all files, `Alt-s` for staged changes,
+`Alt-u` for unstaged changes, and `Alt-n` for untracked files. The filter
+also selects which diff to preview for files changed in both places.
+Diffs use the editor background and color the text of added and removed
+lines. `Enter` on a hunk jumps to the change in the open file. For a
+deleted file, it opens the patch.
+
+Press `Enter` in repository, file, or line history to open the selected
+diff in a read-only tab with the preview's colors and line numbers.
+`Alt-f` lists the files of a commit in repository history and patch
+search. `Alt-d` in file or line history compares the historical version
+with the open buffer, including unsaved edits. In the picker's Normal
+mode, `d` also compares. Press `q` to close a Git tab.
+
+Select a branch or tag in `Space gB` to view the changes since their
+common ancestor. `Space g/` searches for literal text in commit patches.
+`Space gG` or `:IaraGitGrep [text]` searches literal text in the current
+snapshots of local and remote-tracking branches. `Enter` opens the
+matching snapshot at that line without changing branches.
 
 ### PDFs
 

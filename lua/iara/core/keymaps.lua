@@ -113,6 +113,15 @@ local function backspace()
   return "<BS>"
 end
 
+local function git_mapping(action, desc)
+  return {
+    function()
+      require("iara.features.git")[action]()
+    end,
+    desc = desc,
+  }
+end
+
 ---@class IaraKeymap
 ---@field [1] string|function Right-hand side.
 ---@field desc string?
@@ -138,6 +147,15 @@ M.DEFAULTS = {
   },
   ["n <leader>/"] = { "gcc", desc = "Toggle comment", remap = true },
   ["x <leader>/"] = { "gc", desc = "Toggle comment", remap = true },
+  ["n <leader>gS"] = git_mapping("status", "Git changes"),
+  ["n <leader>gd"] = git_mapping("diff", "Git diffs"),
+  ["n <leader>gl"] = git_mapping("history", "Git history"),
+  ["n <leader>gf"] = git_mapping("file_history", "Git file history"),
+  ["n <leader>gL"] = git_mapping("line_history", "Git line history"),
+  ["x <leader>gL"] = git_mapping("line_history", "Git selection history"),
+  ["n <leader>gB"] = git_mapping("compare", "Compare Git branches and tags"),
+  ["n <leader>gG"] = git_mapping("branch_search", "Search Git branches"),
+  ["n <leader>g/"] = git_mapping("search", "Search Git patches"),
   ["n <leader>th"] = { "<cmd>IaraTheme<CR>", desc = "Themes" },
   ["n <leader>sd"] = {
     function()
@@ -235,6 +253,9 @@ function M.setup(config)
     return
   end
   did_setup = true
+  vim.api.nvim_create_user_command("IaraGitGrep", function(args)
+    require("iara.features.git").branch_search(args.args)
+  end, { nargs = "*", desc = "Search text across Git branches" })
   local user = type(config) == "table" and config.keymaps or nil
   if user ~= nil and type(user) ~= "table" then
     vim.notify("Iara: keymaps must be a table", vim.log.levels.ERROR)
