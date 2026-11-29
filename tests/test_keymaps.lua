@@ -37,12 +37,43 @@ T["defines the default mappings with descriptions"] = function()
   eq(map.desc, "Close buffer")
 end
 
+T["pairs curly braces and skips existing closers in Insert mode"] = function()
+  setup("{}")
+  child.type_keys("i{")
+  eq(child.fn.getline(1), "{}")
+  eq(child.api.nvim_win_get_cursor(0), { 1, 1 })
+  child.type_keys("{value}};<Esc>")
+  eq(child.fn.getline(1), "{{value}};")
+  child.type_keys("u")
+  eq(child.fn.getline(1), "")
+  child.type_keys(".")
+  eq(child.fn.getline(1), "{{value}};")
+end
+
+T["backspace deletes the pair and braces before text stay literal"] = function()
+  setup("{}")
+  child.type_keys("i{<BS>word<Esc>0i{<Esc>")
+  eq(child.fn.getline(1), "{word")
+end
+
+T["brace pairing leaves special buffers and Replace mode alone"] = function()
+  setup("{}")
+  child.type_keys("iword<Esc>0R{<Esc>")
+  eq(child.fn.getline(1), "{ord")
+  child.cmd("enew!")
+  child.bo.buftype = "nofile"
+  child.type_keys("i{<Esc>")
+  eq(child.fn.getline(1), "{")
+end
+
 T["false removes a default and a table replaces it"] = function()
   setup([[{
+    ["i {"] = false,
     ["n ;"] = false,
     ["n <C-s>"] = { "<cmd>update<CR>", desc = "Save if changed" },
     ["n <leader>q"] = { "<cmd>quit<CR>", desc = "Quit" },
   }]])
+  eq(rhs("i", "{"), "")
   eq(rhs("n", ";"), "")
   eq(rhs("n", "<C-S>"), "<Cmd>update<CR>")
   eq(rhs("n", " q"), "<Cmd>quit<CR>")

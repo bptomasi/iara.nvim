@@ -27,12 +27,51 @@ local function window_mapping(direction, name)
   }
 end
 
+local function brace_position()
+  if
+    vim.bo.buftype == ""
+    and vim.bo.modifiable
+    and vim.fn.mode() == "i"
+    and vim.fn.pumvisible() == 0
+  then
+    return vim.api.nvim_get_current_line(), vim.fn.col(".")
+  end
+end
+
+local function open_brace()
+  local line, col = brace_position()
+  -- Pair at the end of a line or before whitespace and delimiters.
+  if line and not line:sub(col, col):match("[^%s%)%]%},;]") then
+    return "{}<C-g>U<Left>"
+  end
+  return "{"
+end
+
+local function close_brace()
+  local line, col = brace_position()
+  if line and line:sub(col, col) == "}" then
+    return "<C-g>U<Right>"
+  end
+  return "}"
+end
+
+local function backspace()
+  local line, col = brace_position()
+  if line and col > 1 and line:sub(col - 1, col) == "{}" then
+    return "<BS><Del>"
+  end
+  return "<BS>"
+end
+
 ---@class IaraKeymap
 ---@field [1] string|function Right-hand side.
 ---@field desc string?
 
 ---@type table<string, IaraKeymap>
 M.DEFAULTS = {
+  ["i {"] = { open_brace, expr = true, desc = "Insert a brace pair" },
+  ["i }"] = { close_brace, expr = true, desc = "Close a brace pair" },
+  ["i <BS>"] = { backspace, expr = true, desc = "Delete an empty brace pair" },
   ["n <Esc>"] = { "<cmd>nohlsearch<CR>", desc = "Clear search highlight" },
   ["n ;"] = { ":", desc = "Enter command line" },
   ["n <C-s>"] = { "<cmd>write<CR>", desc = "Save file" },
