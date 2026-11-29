@@ -129,6 +129,9 @@ local function load_cmp_spec()
     package.loaded.cmp = setmetatable({
       setup = function() end,
       get_selected_entry = function()
+        if _G.before_cmp_selection then
+          _G.before_cmp_selection()
+        end
         if not _G.selected then return nil end
         return {
           source = { name = _G.selected.source },
@@ -283,6 +286,30 @@ T["the documentation window names the kind and source"] = function()
     { win }
   )
   eq(title_text(win), title_of("Function \u{b7} LSP"))
+end
+
+T["reading the docs selection lets pending completion write"] = function()
+  child.lua("vim.env.IARA_DIR = ...", { helpers.iara_dir })
+  load_cmp_spec()
+  child.lua([[
+    local menu = vim.api.nvim_create_buf(false, true)
+    _G.selected = { kind = 3, source = "nvim_lsp" }
+    _G.before_cmp_selection = function()
+      if _G.menu_update then
+        return
+      end
+      -- The real getter drains pending filters using vim.wait().
+      vim.schedule(function()
+        _G.menu_update = { pcall(
+          vim.api.nvim_buf_set_lines, menu, 0, -1, false, { "suggestion" }
+        ) }
+      end)
+      assert(vim.wait(500, function() return _G.menu_update ~= nil end))
+    end
+  ]])
+  local win = open_float("cmp_docs", { "format(text)" })
+  eq(title_text(win), title_of("Function \u{b7} LSP"))
+  eq(child.lua_get("_G.menu_update"), { true })
 end
 
 -- LSP floats ----------------------------------------------------------------

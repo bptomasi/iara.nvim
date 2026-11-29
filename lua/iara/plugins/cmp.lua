@@ -120,9 +120,9 @@ local LOOK_FILETYPES = { cmp_menu = "menu", cmp_docs = "docs" }
 ---@type table<integer, string>
 local look_buffers = {}
 
----Documentation title last set per window.
----@type table<integer, string>
-local titled = {}
+---Documentation windows with a title update queued or running.
+---@type table<integer, boolean>
+local pending_titles = {}
 
 local look_ns = vim.api.nvim_create_namespace("iara.cmp.look")
 
@@ -154,21 +154,43 @@ local function docs_title_text()
   return kind .. " \u{b7} " .. (SOURCE_LABELS[source] or source)
 end
 
----Put the selected entry's title on the documentation window. A window
----cannot be reconfigured while it is drawn, so the change is scheduled.
-local function title_docs(win)
-  local text = docs_title_text()
-  local current = vim.api.nvim_win_get_config(win).title
-  if not text or (titled[win] == text and current) then
+local function shows_docs(win, buf)
+  return look_buffers[buf] == "docs"
+    and vim.api.nvim_win_is_valid(win)
+    and vim.api.nvim_win_get_buf(win) == buf
+end
+
+local function update_docs_title(win, buf)
+  if not shows_docs(win, buf) then
     return
   end
-  titled[win] = text
-  -- The idle title of the float language, cut to the window's width.
-  local width = vim.api.nvim_win_get_width(win)
-  local title = require("iara.core.float").title(text, false, width)
+  local text = docs_title_text()
+  -- The getter can process events while waiting for a completion filter.
+  if not text or not shows_docs(win, buf) then
+    return
+  end
+  local config = vim.api.nvim_win_get_config(win)
+  local title = require("iara.core.float").title(text, false, config.width)
+  if #title == 0 then
+    return
+  end
+  if not vim.deep_equal(title, config.title) or config.title_pos ~= "left" then
+    vim.api.nvim_win_set_config(win, { title = title, title_pos = "left" })
+  end
+end
+
+local function schedule_docs_title(win, buf)
+  if pending_titles[win] then
+    return
+  end
+  pending_titles[win] = true
+  -- The cmp getter can run pending menu writes during its synchronous wait.
+  -- Schedule both the query and the window update outside redraw.
   vim.schedule(function()
-    if vim.api.nvim_win_is_valid(win) then
-      vim.api.nvim_win_set_config(win, { title = title, title_pos = "left" })
+    local ok, problem = xpcall(update_docs_title, debug.traceback, win, buf)
+    pending_titles[win] = nil
+    if not ok then
+      error(problem, 0)
     end
   end)
 end
@@ -178,7 +200,7 @@ local function on_win(_, win, buf)
   if role == "menu" then
     draw_selection_bar(win, buf)
   elseif role == "docs" then
-    title_docs(win)
+    schedule_docs_title(win, buf)
   end
   return false
 end
