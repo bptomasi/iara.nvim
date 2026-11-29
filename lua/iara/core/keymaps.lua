@@ -27,7 +27,9 @@ local function window_mapping(direction, name)
   }
 end
 
-local function brace_position()
+local DELIMITER_PAIRS = { ["{"] = "}", ["("] = ")", ["["] = "]" }
+
+local function pair_position()
   if
     vim.bo.buftype == ""
     and vim.bo.modifiable
@@ -38,27 +40,30 @@ local function brace_position()
   end
 end
 
-local function open_brace()
-  local line, col = brace_position()
+local function open_pair(open, close)
+  local line, col = pair_position()
   -- Pair at the end of a line or before whitespace and delimiters.
   if line and not line:sub(col, col):match("[^%s%)%]%},;]") then
-    return "{}<C-g>U<Left>"
+    return open .. close .. "<C-g>U<Left>"
   end
-  return "{"
+  return open
 end
 
-local function close_brace()
-  local line, col = brace_position()
-  if line and line:sub(col, col) == "}" then
+local function close_pair(close)
+  local line, col = pair_position()
+  if line and line:sub(col, col) == close then
     return "<C-g>U<Right>"
   end
-  return "}"
+  return close
 end
 
 local function backspace()
-  local line, col = brace_position()
-  if line and col > 1 and line:sub(col - 1, col) == "{}" then
-    return "<BS><Del>"
+  local line, col = pair_position()
+  if line and col > 1 then
+    local close = DELIMITER_PAIRS[line:sub(col - 1, col - 1)]
+    if close == line:sub(col, col) then
+      return "<BS><Del>"
+    end
   end
   return "<BS>"
 end
@@ -69,9 +74,7 @@ end
 
 ---@type table<string, IaraKeymap>
 M.DEFAULTS = {
-  ["i {"] = { open_brace, expr = true, desc = "Insert a brace pair" },
-  ["i }"] = { close_brace, expr = true, desc = "Close a brace pair" },
-  ["i <BS>"] = { backspace, expr = true, desc = "Delete an empty brace pair" },
+  ["i <BS>"] = { backspace, expr = true, desc = "Delete an empty pair" },
   ["n <Esc>"] = { "<cmd>nohlsearch<CR>", desc = "Clear search highlight" },
   ["n ;"] = { ":", desc = "Enter command line" },
   ["n <C-s>"] = { "<cmd>write<CR>", desc = "Save file" },
@@ -98,6 +101,23 @@ M.DEFAULTS = {
     desc = "Diagnostics to location list",
   },
 }
+
+for open, close in pairs(DELIMITER_PAIRS) do
+  M.DEFAULTS["i " .. open] = {
+    function()
+      return open_pair(open, close)
+    end,
+    expr = true,
+    desc = "Insert " .. open .. close,
+  }
+  M.DEFAULTS["i " .. close] = {
+    function()
+      return close_pair(close)
+    end,
+    expr = true,
+    desc = "Close or skip " .. close,
+  }
+end
 
 ---@class IaraResolvedKeymap
 ---@field mode string

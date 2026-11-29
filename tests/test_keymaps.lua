@@ -50,9 +50,18 @@ T["pairs curly braces and skips existing closers in Insert mode"] = function()
   eq(child.fn.getline(1), "{{value}};")
 end
 
-T["backspace deletes the pair and braces before text stay literal"] = function()
+T["pairs and skips nested parentheses and brackets"] = function()
   setup("{}")
-  child.type_keys("i{<BS>word<Esc>0i{<Esc>")
+  child.type_keys("i([")
+  eq(child.fn.getline(1), "([])")
+  eq(child.api.nvim_win_get_cursor(0), { 1, 2 })
+  child.type_keys("value])<Esc>")
+  eq(child.fn.getline(1), "([value])")
+end
+
+T["erases empty pairs and inserts literal openers before words"] = function()
+  setup("{}")
+  child.type_keys("i{<BS>(<BS>[<BS>word<Esc>0i{<Esc>")
   eq(child.fn.getline(1), "{word")
 end
 
