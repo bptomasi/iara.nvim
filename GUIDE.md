@@ -552,10 +552,12 @@ component containing a dot, as in `config."app.port"`.
 | `gd` / `gD` | | Definition / declaration (LSP) |
 | `Space D` / `Space ra` | | Type definition / rename (LSP) |
 
-In Insert mode, `{`, `(`, and `[` add matching closers at the end of a
-line or before whitespace or a delimiter, leaving the cursor inside the
-pair. Type the closer to move past it. Press `Backspace` inside an empty
-pair to remove both characters.
+In Insert mode, braces, parentheses, brackets, quotes, and backticks
+pair automatically at the end of a line or before whitespace or a
+closing delimiter. The cursor stays inside the pair. Type the closer
+to move past it, or press `Backspace` inside an empty pair to remove
+both characters. Escaped quotes and apostrophes after words are inserted
+literally.
 
 Oil opens an editable directory buffer in the current window. Press
 `Enter` on `..` or press `-` to go up. The parent entry is visible even

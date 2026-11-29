@@ -27,7 +27,14 @@ local function window_mapping(direction, name)
   }
 end
 
-local DELIMITER_PAIRS = { ["{"] = "}", ["("] = ")", ["["] = "]" }
+local DELIMITER_PAIRS = {
+  ["{"] = "}",
+  ["("] = ")",
+  ["["] = "]",
+  ['"'] = '"',
+  ["'"] = "'",
+  ["`"] = "`",
+}
 
 local function pair_position()
   if
@@ -40,10 +47,44 @@ local function pair_position()
   end
 end
 
+local function is_escaped(line, col)
+  local before = col - 1
+  while before > 0 and line:sub(before, before) == "\\" do
+    before = before - 1
+  end
+  return (col - 1 - before) % 2 == 1
+end
+
+local function quote_action(line, col, quote)
+  if is_escaped(line, col) then
+    return quote
+  end
+  if line:sub(col, col) == quote then
+    return "<C-g>U<Right>"
+  end
+  -- Consecutive quotes can be fences or triple-quoted strings.
+  if col > 1 and line:sub(col - 1, col - 1) == quote then
+    return quote
+  end
+  -- An apostrophe after a word is common in prose.
+  if quote == "'" and vim.fn.match(line:sub(1, col - 1), [[\k$]]) >= 0 then
+    return quote
+  end
+end
+
 local function open_pair(open, close)
   local line, col = pair_position()
+  if not line then
+    return open
+  end
+  if open == close then
+    local action = quote_action(line, col, open)
+    if action then
+      return action
+    end
+  end
   -- Pair at the end of a line or before whitespace and delimiters.
-  if line and not line:sub(col, col):match("[^%s%)%]%},;]") then
+  if not line:sub(col, col):match("[^%s%)%]%},;]") then
     return open .. close .. "<C-g>U<Left>"
   end
   return open
@@ -60,8 +101,12 @@ end
 local function backspace()
   local line, col = pair_position()
   if line and col > 1 then
-    local close = DELIMITER_PAIRS[line:sub(col - 1, col - 1)]
-    if close == line:sub(col, col) then
+    local open = line:sub(col - 1, col - 1)
+    local close = line:sub(col, col)
+    if
+      DELIMITER_PAIRS[open] == close
+      and (open ~= close or not is_escaped(line, col - 1))
+    then
       return "<BS><Del>"
     end
   end
@@ -110,13 +155,15 @@ for open, close in pairs(DELIMITER_PAIRS) do
     expr = true,
     desc = "Insert " .. open .. close,
   }
-  M.DEFAULTS["i " .. close] = {
-    function()
-      return close_pair(close)
-    end,
-    expr = true,
-    desc = "Close or skip " .. close,
-  }
+  if open ~= close then
+    M.DEFAULTS["i " .. close] = {
+      function()
+        return close_pair(close)
+      end,
+      expr = true,
+      desc = "Close or skip " .. close,
+    }
+  end
 end
 
 ---@class IaraResolvedKeymap

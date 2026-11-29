@@ -65,6 +65,33 @@ T["erases empty pairs and inserts literal openers before words"] = function()
   eq(child.fn.getline(1), "{word")
 end
 
+T["inserts, skips, and erases quotes and backticks"] = function()
+  setup("{}")
+  for _, quote in ipairs({ '"', "'", "`" }) do
+    child.type_keys("i" .. quote)
+    eq(child.fn.getline(1), quote:rep(2))
+    eq(child.api.nvim_win_get_cursor(0), { 1, 1 })
+    child.type_keys("<BS>")
+    eq(child.fn.getline(1), "")
+    child.type_keys(quote .. "value" .. quote .. "<Esc>")
+    eq(child.fn.getline(1), quote .. "value" .. quote)
+    child.cmd("enew!")
+  end
+end
+
+T["preserves apostrophes, escaped quotes, and Markdown fences"] = function()
+  setup("{}")
+  child.type_keys("isó'")
+  eq(child.fn.getline(1), "só'")
+  child.type_keys([[<CR>"a\"b"<CR>"\"<BS>x"<CR>```lua<Esc>]])
+  eq(child.api.nvim_buf_get_lines(0, 0, -1, false), {
+    "só'",
+    [["a\"b"]],
+    [["\x"]],
+    "```lua",
+  })
+end
+
 T["brace pairing leaves special buffers and Replace mode alone"] = function()
   setup("{}")
   child.type_keys("iword<Esc>0R{<Esc>")
