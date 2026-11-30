@@ -137,16 +137,24 @@ end
 local function after(job, ms, fn)
   local timer = uv.new_timer()
   table.insert(job.timers, timer)
-  -- Timers count from the cached loop time, which can lag behind the
-  -- spawn time; refresh it so a deadline never fires early.
-  uv.update_time()
-  timer:start(ms, 0, function()
+  local deadline = uv.hrtime() + ms * 1e6
+  local function elapsed()
+    -- libuv's loop clock can be coarser than the monotonic clock used
+    -- for deadlines. Rearm if it delivered the timeout too early.
+    local remaining = math.ceil((deadline - uv.hrtime()) / 1e6)
+    if remaining > 0 then
+      uv.update_time()
+      timer:start(remaining, 0, elapsed)
+      return
+    end
     vim.schedule(function()
       if not job.completed then
         fn()
       end
     end)
-  end)
+  end
+  uv.update_time()
+  timer:start(ms, 0, elapsed)
   return timer
 end
 

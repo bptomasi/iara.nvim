@@ -11,6 +11,7 @@ local orphans = {}
 ---The real signal function; a test may replace it to simulate a process
 ---that SIGKILL cannot end (uninterruptible sleep).
 local real_kill = vim.uv.kill
+local real_timer = vim.uv.new_timer
 
 ---Write an executable shell script and return its absolute path.
 local function script(body)
@@ -57,6 +58,7 @@ local T = MiniTest.new_set({
     end,
     post_case = function()
       vim.uv.kill = real_kill
+      vim.uv.new_timer = real_timer
       proc.cancel_all()
       for _, pid in ipairs(orphans) do
         vim.uv.kill(pid, "sigkill")
@@ -332,14 +334,49 @@ local function start_ready(path, opts)
   return handle, done, lines
 end
 
+local function early_timer(delay)
+  local timer = real_timer()
+  local early = true
+  return {
+    start = function(_, ms, repeat_ms, callback)
+      if early and ms == delay then
+        early = false
+        callback()
+      else
+        timer:start(ms, repeat_ms, callback)
+      end
+    end,
+    stop = function()
+      timer:stop()
+    end,
+    close = function()
+      timer:close()
+    end,
+    is_closing = function()
+      return timer:is_closing()
+    end,
+  }
+end
+
+T["termination"]["rearms a timer delivered before SIGKILL"] = function()
+  local path = script("trap '' TERM; echo ready; exec sleep 5")
+  local handle, done = start_ready(path)
+  vim.uv.new_timer = function()
+    return early_timer(200)
+  end
+  handle:cancel()
+  local result = wait_done(done)
+  eq(result.signal, 9)
+  eq(result.escalation.kill >= 200, true)
+end
+
 T["termination"]["SIGKILL follows 200 ms after an ignored SIGTERM"] = function()
   local path = script("trap '' TERM; echo ready; exec sleep 5")
   local handle, done = start_ready(path)
   handle:cancel("superseded")
   local result = wait_done(done)
   local steps = result.escalation
-  -- Timers never fire early (1 ms for libuv's millisecond clock); the
-  -- upper bounds only prove the stage was not skipped or hung.
+  -- The upper bounds only prove the stage was not skipped or hung.
   eq({
     status = result.status,
     reason = result.reason,
