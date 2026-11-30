@@ -190,6 +190,45 @@ local function open_outline_pdf()
   return child.api.nvim_get_current_win()
 end
 
+T["saved Ask AI source jumps before PDF metadata is ready"] = function()
+  local file = helpers.temp_dir() .. "/source 100%.pdf"
+  write_pdf(file, { "First page", "Saved excerpt", "Last page" })
+  child.lua(
+    [[
+    local origin = require("iara.extras.ai.origin")
+    local source = require("iara.features.pdf.source")
+    local text = source.text
+    _G.pages_read = {}
+    source.text = function(path, page, done)
+      table.insert(_G.pages_read, page)
+      return text(path, page, done)
+    end
+    assert(origin.open({ kind = "pdf", path = ..., page = 2 }))
+  ]],
+    { file }
+  )
+  wait_text("Saved excerpt")
+  eq(child.api.nvim_buf_get_name(0), file)
+  eq(child.lua_get("_G.pages_read"), { 2 })
+end
+
+T["keeps a saved page jump when the opening PDF is replaced"] = function()
+  local dir = helpers.temp_dir()
+  local file, replacement = dir .. "/old.pdf", dir .. "/replacement.pdf"
+  write_pdf(file, { "Old first page", "Old second page" })
+  write_pdf(replacement, { "New first page", "New second page" })
+  child.lua(
+    [[
+    local path, replacement = ...
+    local origin = require("iara.extras.ai.origin")
+    assert(origin.open({ kind = "pdf", path = path, page = 2 }))
+    assert(vim.uv.fs_rename(replacement, path))
+  ]],
+    { file, replacement }
+  )
+  wait_text("New second page")
+end
+
 local function outline_windows()
   return unpack(child.lua([[
     local api = vim.api

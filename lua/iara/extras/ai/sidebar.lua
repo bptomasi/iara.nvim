@@ -157,28 +157,35 @@ end
 
 function M.place(popup, config)
   local side = popup.sidebar
+  local was_visible = side.visible
   side.visible = config ~= nil
   if not config then
-    if side.win and api.nvim_win_is_valid(side.win) then
+    if was_visible and api.nvim_win_is_valid(side.win) then
       if side.win == api.nvim_get_current_win() then
         api.nvim_set_current_win(popup.win)
       end
+      vim.wo[side.win].cursorline = false
       api.nvim_win_set_config(side.win, { hide = true })
     end
     return
   end
   if side.win and api.nvim_win_is_valid(side.win) then
+    config.style = nil
     api.nvim_win_set_config(side.win, config)
-  else
-    side.win = api.nvim_open_win(side.buf, false, config)
-    local wo = vim.wo[side.win]
-    wo.wrap = false
-    wo.cursorline = false
-    wo.cursorlineopt = "line"
-    wo.statuscolumn = layout.BAR
-    wo.winhighlight = "Normal:NormalFloat,NormalNC:NormalFloat,"
-      .. "CursorLine:IaraSearchSelection"
+    -- The sidebar has a fixed width. Refresh its rows only after hiding.
+    if not was_visible then
+      M.render(popup)
+    end
+    return
   end
+  side.win = api.nvim_open_win(side.buf, false, config)
+  local wo = vim.wo[side.win]
+  wo.wrap = false
+  wo.cursorline = false
+  wo.cursorlineopt = "line"
+  wo.statuscolumn = layout.BAR
+  wo.winhighlight = "Normal:NormalFloat,NormalNC:NormalFloat,"
+    .. "CursorLine:IaraSearchSelection"
   M.render(popup)
 end
 

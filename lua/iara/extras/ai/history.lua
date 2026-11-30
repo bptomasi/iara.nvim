@@ -49,7 +49,7 @@ local function write_record(dir, time, usec, bytes)
   return id
 end
 
-function M.save(turn, label)
+function M.save(turn, label, origin)
   local dir = directory()
   local ok, err = ensure_directory(dir)
   if not ok then
@@ -64,7 +64,11 @@ function M.save(turn, label)
   }
   local bytes = vim.json.encode(entry)
     .. "\n"
-    .. vim.json.encode({ question = turn.question, answer = turn.answer })
+    .. vim.json.encode({
+      question = turn.question,
+      answer = turn.answer,
+      origin = origin,
+    })
   return write_record(dir, time, usec, bytes)
 end
 

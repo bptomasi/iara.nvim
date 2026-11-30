@@ -256,6 +256,10 @@ local function append_page(excerpt, lines, page, first, last)
     excerpt.bytes = excerpt.bytes + #part + (#excerpt > 0 and 1 or 0)
     excerpt[#excerpt + 1] = part
   end
+  local line = page == first.page and lines[first.line]
+  if line then
+    return { top = line.top, left = line.x[first.column] }
+  end
 end
 
 function Selection:read(use, max_bytes)
@@ -265,9 +269,10 @@ function Selection:read(use, max_bytes)
   self.reading = true
   local first, last = text.ordered(self.anchor, self.cursor)
   local selected = { bytes = 0 }
+  local position
   local function finish(result, err)
     self.reading = nil
-    use(result, first.page, last.page, err)
+    use(result, first.page, last.page, err, position)
   end
   local function page_text(page)
     if not self:valid() then
@@ -281,7 +286,7 @@ function Selection:read(use, max_bytes)
         self.reading = nil
         return
       end
-      append_page(selected, lines, page, first, last)
+      position = append_page(selected, lines, page, first, last) or position
       if max_bytes and selected.bytes > max_bytes then
         return finish(
           nil,

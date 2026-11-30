@@ -260,7 +260,7 @@ local function open_embedded_session()
       _G.popup = require("iara.extras.ai.popup").open({
         conversation = { turns = {} },
         title = "Codex",
-        location = "sample.lua:2-3",
+        location = ("project/subdirectory/"):rep(5) .. "sample.lua:2-3",
         excerpt = { "local example = 1" },
         filetype = "lua",
       })
@@ -287,6 +287,85 @@ T["dragging the title moves the conversation, input and sidebar"] = function()
   send_mouse("drag", 0, 0)
   send_mouse("release", 0, 0)
   eq(embedded_positions(), { 0, 0, input - top, 0 })
+end
+
+local function embedded_bounds()
+  return embedded:lua("return _G.popup.bounds")
+end
+
+T["resizes all Ask AI panes by the bottom corner and by keys"] = function()
+  open_embedded_session()
+  match(embedded:wait_screen("Ask Codex"), "Ask Codex  sample%.lua:2%-3")
+  local initial = embedded_bounds()
+  local _, side_left = unpack(embedded_sidebar())
+  local row = initial.row + initial.height - 1
+  local col = initial.col + initial.width - 1
+  embedded:input("keep this draft")
+  send_mouse("press", row, col)
+  send_mouse("drag", row + 3, col + 4)
+  send_mouse("release", row + 4, col + 5)
+  local bigger = embedded_bounds()
+  eq(bigger.height, initial.height + 4)
+  eq(bigger.width, initial.width + 5)
+  eq(embedded_sidebar(), { bigger.row, side_left + 5 })
+  embedded:input("<M-h><M-j>")
+  local smaller = embedded_bounds()
+  eq(smaller.width, bigger.width - 4)
+  eq(smaller.height, bigger.height + 2)
+  eq(
+    embedded:lua([[
+    local api, popup = vim.api, _G.popup
+    local side = api.nvim_win_get_config(popup.sidebar.win)
+    local body = api.nvim_win_get_config(popup.win)
+    local input = api.nvim_win_get_config(popup.input_win)
+    return { api.nvim_get_mode().mode, vim.fn.getline(1),
+      side.height + 2, body.row + body.height + 1 - input.row }
+  ]]),
+    { "i", "keep this draft", smaller.height, smaller.height }
+  )
+end
+
+T["resizing preserves the sidebar text and the fitted size"] = function()
+  open_embedded_session()
+  local tick = "return vim.api.nvim_buf_get_changedtick(popup.sidebar.buf)"
+  local before = embedded:lua(tick)
+  embedded:input(("<M-l>"):rep(12))
+  eq(embedded_bounds().width, 120)
+  eq(embedded:lua(tick), before)
+  embedded:resize(140, 35)
+  eq(embedded_bounds().width, 120)
+end
+
+T["the Ask AI prompt and answer fit a short terminal"] = function()
+  open_embedded_session()
+  embedded:resize(120, 6)
+  eq(
+    embedded:lua([[
+    local box = _G.popup.bounds
+    return { box.row + box.height, vim.o.lines - vim.o.cmdheight,
+      vim.api.nvim_win_get_height(_G.popup.input_win),
+      vim.api.nvim_win_get_height(_G.popup.win) }
+  ]]),
+    { 5, 5, 1, 1 }
+  )
+end
+
+T["resizes from the left edge with the editor focused"] = function()
+  open_embedded_session()
+  local initial = embedded_bounds()
+  embedded:input("<Esc>")
+  embedded:lua("vim.api.nvim_set_current_win(_G.popup.editor_win)")
+  local row = initial.row + initial.height - 2
+  send_mouse("press", row, initial.col)
+  send_mouse("drag", row, initial.col - 5)
+  send_mouse("release", row, initial.col - 5)
+  local bigger = embedded_bounds()
+  eq(bigger.col, initial.col - 5)
+  eq(bigger.width, initial.width + 5)
+  eq(
+    embedded:lua("return vim.api.nvim_get_current_win() == popup.editor_win"),
+    true
+  )
 end
 
 T["clicking a question in the sidebar jumps to the conversation"] = function()
@@ -625,7 +704,7 @@ T["draws one straight frame split by the question"] = function()
   eq(frame, { "┌", "├", "└" })
   local screen = table.concat(lines, "\n")
   match(screen, "┌─ Ask Codex  sample%.lua:2%-3 ")
-  match(screen, "⏎ ask · Esc normal · %^c close · %^g actions")
+  match(screen, "⏎ ask · Esc normal · %^g actions · Alt%+h/j/k/l resize")
   match(screen, "┬─ Session")
   match(screen, "✓ 1%. Explain")
   match(screen, "│ ❯ ")
@@ -884,6 +963,72 @@ T["history survives the popup and opens at the selected answer"] = function()
       "Codex **answer**",
     }
   )
+end
+
+T["a saved answer jumps to a source line moved by unsaved edits"] = function()
+  start()
+  local source = child.api.nvim_get_current_buf()
+  ask_lines("Where is this defined?")
+  eq(run("return wait_status(1, 'done')"), "done")
+  child.type_keys("<C-c>")
+  eq(
+    run([[
+    vim.ui.select = function(items, _, choose) choose(items[1]) end
+    vim.cmd.IaraAskHistory()
+    return vim.wait(2000, function() return vim.bo.filetype == 'markdown' end)
+  ]]),
+    true
+  )
+  local answer = child.api.nvim_get_current_win()
+  child.api.nvim_buf_set_lines(source, 0, 0, false, { "-- inserted" })
+  child.type_keys("go")
+  eq(child.api.nvim_get_current_buf(), source)
+  eq(child.api.nvim_win_get_cursor(0), { 3, 0 })
+  eq(child.api.nvim_win_is_valid(answer), true)
+  child.api.nvim_win_hide(0)
+  child.type_keys("go")
+  eq(child.api.nvim_get_current_buf(), source)
+  eq(child.api.nvim_win_is_valid(answer), true)
+end
+
+T["a missing history source does not create a buffer"] = function()
+  start()
+  local file = helpers.temp_dir() .. "/missing.lua"
+  eq(
+    child.lua(
+      [[
+    local origin = require("iara.extras.ai.origin")
+    local api = vim.api
+    local buffers = api.nvim_list_bufs()
+    local current = api.nvim_get_current_buf()
+    local ok, message = origin.open({ kind = "text", path = ..., row = 0,
+      col = 0 })
+    return { ok == nil and message:find("unavailable", 1, true) ~= nil,
+      vim.deep_equal(buffers, api.nvim_list_bufs()),
+      current == api.nvim_get_current_buf() }
+  ]],
+      { file }
+    ),
+    { true, true, true }
+  )
+end
+
+T["a history jump preserves unsaved edits with hidden disabled"] = function()
+  start()
+  local original = child.api.nvim_get_current_win()
+  local buf = child.api.nvim_get_current_buf()
+  local file = helpers.temp_dir() .. "/other.lua"
+  helpers.write_file(file, "return 42\n")
+  child.o.hidden = false
+  child.lua(
+    [[
+    local origin = require("iara.extras.ai.origin")
+    assert(origin.open({ kind = "text", path = ..., row = 0, col = 0 }))
+  ]],
+    { file }
+  )
+  eq(child.api.nvim_buf_get_name(0), file)
+  eq(child.api.nvim_win_get_buf(original), buf)
 end
 
 T["favorites survive reload and deletion removes the record"] = function()

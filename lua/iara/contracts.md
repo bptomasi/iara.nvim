@@ -1723,6 +1723,8 @@ Escape follows Vim modes. `Ctrl-c`, `:q`, and Normal-mode `q` close the
 workspace and stop its running request. The action menu can cancel a
 request while keeping its workspace open. Tab switches panes, and a
 left mouse drag from the top border moves them together within the editor.
+Dragging the sides or bottom resizes the whole workspace. `Alt-h` /
+`Alt-l` change its width, and `Alt-k` / `Alt-j` change its height.
 (R2-B) A run that exits 0 with a blank answer fails the turn with "No
 answer received from <CLI> (exit status 0)" and the stderr tail, never
 an empty "done" answer.
@@ -1733,6 +1735,10 @@ Press `y` to copy the answer.
 
 Completed answers are indexed in `stdpath("state")/iara/ask-history`.
 Each record stores the question, answer, source label, provider and date.
+New records can also store an absolute file path and a line with a bounded
+anchor hash, or a PDF page with normalized viewport coordinates. `go`
+opens the source from the picker or the saved answer. Older records can
+still open their answer without a source reference.
 Set `extras.ai.history` to `false` to stop recording new answers.
 `<leader>ah` and `:IaraAskHistory [query]` open the local history picker.
 

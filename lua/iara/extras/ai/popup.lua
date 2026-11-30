@@ -22,8 +22,9 @@ local SPINNER_MS = 100
 local HINTS = {
   { "⏎", "ask" },
   { "Esc", "normal" },
-  { "^c", "close" },
   { "^g", "actions" },
+  { "Alt+h/j/k/l", "resize" },
+  { "^c", "close" },
   { "^j", "newline" },
 }
 
@@ -36,8 +37,9 @@ local STATES = {
 local WIDE_HINTS = {
   { "⏎", "ask" },
   { "Esc", "normal" },
-  { "^c", "close" },
   { "^g", "actions" },
+  { "Alt+h/j/k/l", "resize" },
+  { "^c", "close" },
   { "^l", "session" },
 }
 local SIDEBAR_WIDTH = 26
@@ -58,6 +60,9 @@ local input_ns = api.nvim_create_namespace("IaraAskInput")
 ---@field input_buf integer Question buffer.
 ---@field win integer
 ---@field input_win integer
+---@field bounds { row: integer, col: integer, width: integer, height: integer }
+---@field requested_size { width: integer, height: integer }?
+---@field unwatch_mouse fun()
 ---@field closed boolean
 ---@field on_close fun()?
 
@@ -197,34 +202,65 @@ local function even(value)
   return value - value % 2
 end
 
----The optional sidebar shares the height of the conversation and input.
-local function geometry(popup)
-  local columns, rows = vim.o.columns, vim.o.lines
+local function preferred_size(columns, rows, sidebar_width)
   local width = even(math.min(math.max(math.floor(columns * 0.46), 54), 72))
   width = math.min(width, columns - 4)
   local total = math.min(math.max(math.floor(rows * 0.45), 14), 23, rows - 4)
-  local sidebar_width = columns >= 112 and rows >= 24 and SIDEBAR_WIDTH or 0
   if sidebar_width > 0 then
     width = math.min(width, columns - sidebar_width - 22)
   end
-  local footprint = width + 2 + (sidebar_width > 0 and sidebar_width + 1 or 0)
+  return width + 2 + sidebar_width, total
+end
+
+local function clamp_size(size, minimum, available)
+  return math.max(math.min(minimum, available), math.min(size, available))
+end
+
+local function frame_size(popup)
+  local columns, rows = vim.o.columns, vim.o.lines
+  local side = columns >= 112 and rows >= 24 and SIDEBAR_WIDTH + 1 or 0
+  local width, height = preferred_size(columns, rows, side)
+  local requested = popup.requested_size
+  width = clamp_size(requested and requested.width or width, 34, columns)
+  height = clamp_size(
+    requested and requested.height or height,
+    8,
+    math.max(5, rows - vim.o.cmdheight)
+  )
+  if width - side < 44 then
+    side = 0
+  end
+  return width, height, side
+end
+
+---The optional sidebar shares the height of the conversation and input.
+local function geometry(popup, right)
+  local columns, rows = vim.o.columns, vim.o.lines
+  local footprint, height, side = frame_size(popup)
+  local width = footprint - side - 2
   local anchor = popup.anchor
   local row = anchor and anchor.row or 3
   local margin = math.min(10, math.floor((columns - footprint) / 2))
-  local col = anchor and anchor.col or columns - footprint - margin
-  row = math.max(0, math.min(row, rows - vim.o.cmdheight - total))
+  local col = right and right - footprint
+    or anchor and anchor.col
+    or columns - footprint - margin
+  row = math.max(0, math.min(row, rows - vim.o.cmdheight - height))
   col = math.max(0, math.min(col, columns - footprint))
-  local body_height = math.max(total - M.INPUT_HEIGHT - 3, 3)
+  local input_height = math.min(M.INPUT_HEIGHT, height - 4)
   return {
     width = width,
-    footprint = footprint,
-    input = { row = row, col = col, height = M.INPUT_HEIGHT },
-    body = { row = row + M.INPUT_HEIGHT + 2, col = col, height = body_height },
-    side = sidebar_width > 0 and {
+    bounds = { row = row, col = col, width = footprint, height = height },
+    input = { row = row, col = col, height = input_height },
+    body = {
+      row = row + input_height + 2,
+      col = col,
+      height = height - input_height - 3,
+    },
+    side = side > 0 and {
       row = row,
       col = col + width + 1,
-      width = sidebar_width,
-      height = total - 2,
+      width = side - 1,
+      height = height - 2,
     } or nil,
   }
 end
@@ -236,7 +272,11 @@ local function title_chunks(popup, width, active)
   if popup.state then
     budget = budget - 14
   end
-  local location = float.truncate(popup.location, budget)
+  local location = popup.location
+  if api.nvim_strwidth(location) > budget then
+    location = vim.fs.basename(location)
+  end
+  location = float.truncate(location, budget)
   if location ~= "" then
     table.insert(chunks, { " " .. location .. " ", "IaraAskMeta" })
   end
@@ -297,15 +337,16 @@ end
 
 local function apply_window(win, buf, focus, config)
   if win then
+    config.style = nil
     api.nvim_win_set_config(win, config)
     return win
   end
   return api.nvim_open_win(buf, focus, config)
 end
 
-local function layout_windows(popup)
-  local size = geometry(popup)
-  popup.footprint = size.footprint
+local function layout_windows(popup, size)
+  size = size or geometry(popup)
+  popup.bounds = size.bounds
   local active = not popup.input_win
     or chat_focused(popup)
     or side_focused(popup)
@@ -337,6 +378,29 @@ local function layout_windows(popup)
       footer_pos = "center",
     })
   sidebar.place(popup, side)
+end
+
+local function resize(popup, width, height, row, col, right)
+  if popup.closed then
+    return
+  end
+  local bounds = popup.bounds
+  popup.anchor = { row = row or bounds.row, col = col or bounds.col }
+  popup.requested_size = { width = width, height = height }
+  local size = geometry(popup, right)
+  local fitted = size.bounds
+  popup.anchor = { row = fitted.row, col = fitted.col }
+  popup.requested_size = { width = fitted.width, height = fitted.height }
+  if not vim.deep_equal(fitted, bounds) then
+    layout_windows(popup, size)
+  end
+end
+
+local function reset_size(popup)
+  if popup.requested_size then
+    popup.requested_size = nil
+    layout_windows(popup)
+  end
 end
 
 local function shade(popup)
@@ -462,6 +526,7 @@ function M.close(popup)
     return
   end
   popup.closed = true
+  popup.unwatch_mouse()
   if popup.group then
     api.nvim_del_augroup_by_id(popup.group)
   end
@@ -498,7 +563,7 @@ local function on_done(popup, turn)
   M.set_state(popup, turn.status ~= "done" and turn.status or nil)
   M.render(popup)
   if popup.record and turn.status == "done" and vim.trim(turn.answer) ~= "" then
-    popup.record(turn, popup.location)
+    popup.record(turn, popup.location, popup.origin)
   end
 end
 
@@ -717,6 +782,7 @@ local function actions(popup)
     session = sidebar.focus,
     history = popup.open_history and open_history or nil,
     editor = back_to_editor,
+    reset_size = reset_size,
     cancel = function(state)
       conversation.cancel(state.conversation)
     end,
@@ -788,6 +854,24 @@ local function set_keys(popup)
   map(buf, "n", "]q", function()
     jump_turn(popup, 1)
   end, "Next question")
+end
+
+local function resize_keys(popup)
+  local steps = {
+    { "<M-h>", -4, 0, "Narrow" },
+    { "<M-l>", 4, 0, "Widen" },
+    { "<M-k>", 0, -2, "Shorten" },
+    { "<M-j>", 0, 2, "Heighten" },
+  }
+  for _, buf in ipairs({ popup.buf, popup.input_buf, popup.sidebar.buf }) do
+    for _, step in ipairs(steps) do
+      local key, width, height, action = unpack(step)
+      map(buf, { "n", "i" }, key, function()
+        local bounds = popup.bounds
+        resize(popup, bounds.width + width, bounds.height + height)
+      end, action .. " the Ask AI workspace")
+    end
+  end
 end
 
 local function watch_close(popup)
@@ -862,7 +946,9 @@ function M.open(fields)
   window_options(popup)
   watch_draft(popup)
   set_keys(popup)
-  require("iara.extras.ai.drag").setup(popup, sidebar.click)
+  resize_keys(popup)
+  popup.unwatch_mouse =
+    require("iara.extras.ai.drag").setup(popup, sidebar.click, resize)
   watch_windows(popup)
   shade(popup)
   M.render(popup)

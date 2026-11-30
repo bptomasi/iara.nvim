@@ -65,6 +65,9 @@ end
 
 local function items(popup, handlers)
   local result = templates(popup, handlers.edit)
+  if popup.requested_size then
+    result[#result + 1] = { "Reset window size", handlers.reset_size }
+  end
   if #popup.conversation.turns > 0 then
     result[#result + 1] = { "Edit last question", handlers.recall }
     result[#result + 1] = { "Copy conversation", handlers.transcript }

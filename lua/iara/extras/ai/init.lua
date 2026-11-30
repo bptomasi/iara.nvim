@@ -157,8 +157,8 @@ function M.history(query)
   require("iara.extras.ai.history_picker").open(query)
 end
 
-local function record_answer(turn, label)
-  local id, err = require("iara.extras.ai.history").save(turn, label)
+local function record_answer(turn, label, origin)
+  local id, err = require("iara.extras.ai.history").save(turn, label, origin)
   if not id then
     notify("could not save the answer to history: " .. err, vim.log.levels.WARN)
   end
@@ -183,6 +183,7 @@ local function open_popup(context, excerpt, payload, requested)
     excerpt = vim.split(excerpt.text:gsub("\n$", ""), "\n", { plain = true }),
     filetype = excerpt.filetype,
     source = excerpt.source,
+    origin = excerpt.origin,
     resolve_backend = choose_backend,
     unavailable = unavailable,
     open_history = M.history,
@@ -238,6 +239,7 @@ local function ask(opts, requested)
   end
   M.close()
   snapshot.location = location(snapshot)
+  snapshot.origin = require("iara.extras.ai.origin").text(snapshot)
   local popup = open_popup(context, snapshot, payload, requested)
   if opts.question and opts.question ~= "" then
     vim.api.nvim_buf_set_lines(popup.input_buf, 0, -1, false, {
@@ -259,7 +261,7 @@ function M.ask(opts)
 end
 
 ---Open the question popup with text from the PDF viewer.
-function M.ask_pdf(bufnr, filename, text, first, last)
+function M.ask_pdf(bufnr, filename, text, first, last, position)
   if not configured then
     return
   end
@@ -278,6 +280,7 @@ function M.ask_pdf(bufnr, filename, text, first, last)
     text = text,
     filetype = "text",
     source = "pdf",
+    origin = require("iara.extras.ai.origin").pdf(bufnr, first, position),
   }, payload)
 end
 

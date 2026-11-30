@@ -1,45 +1,40 @@
----Mouse movement for the Ask AI workspace.
+---Mouse movement and resizing for the Ask AI workspace.
 local api = vim.api
 local M = {}
 
--- A second grab at the last drop position can be counted as a click
--- in the same sequence. The title still acts as the drag handle.
+-- A grab near the last drop can count as another click in the sequence.
 local CLICK_PREFIXES = { "<Left", "<2-Left", "<3-Left", "<4-Left" }
 
-local function grip_at(popup, mouse)
-  local top = api.nvim_win_get_config(popup.input_win)
-  local row, col = mouse.screenrow - 1, mouse.screencol - 1
-  if row ~= top.row or col < top.col or col > top.col + top.width + 1 then
-    return nil
-  end
-  local body = api.nvim_win_get_config(popup.win)
-  return {
-    offset = body.row - top.row,
-    grab = col - top.col,
-    width = popup.footprint,
-    height = body.row - top.row + body.height + 1,
-  }
-end
-
-local function clamp(value, limit)
-  return math.max(0, math.min(value, limit))
-end
-
-local function move(popup, grip, mouse)
-  if popup.closed or not api.nvim_win_is_valid(popup.input_win) then
+local function grip_at(box, row, col)
+  local bottom, right = box.row + box.height - 1, box.col + box.width - 1
+  if
+    not (row >= box.row and row <= bottom and col >= box.col and col <= right)
+  then
     return
   end
-  if not api.nvim_win_is_valid(popup.win) then
-    return
+  if row == box.row then
+    return { box = box, grab = col - box.col }
   end
+  if col == box.col or col == right or row == bottom then
+    return {
+      box = box,
+      left = col == box.col,
+      right = col == right,
+      bottom = row == bottom,
+    }
+  end
+end
+
+local function move(popup, grip, row, col)
+  local box = popup.bounds
   local rows = vim.o.lines - vim.o.cmdheight
-  local row = clamp(mouse.screenrow - 1, rows - grip.height)
-  local col = clamp(mouse.screencol - 1 - grip.grab, vim.o.columns - grip.width)
-  local current = api.nvim_win_get_config(popup.input_win)
-  if current.row == row and current.col == col then
+  row = math.max(0, math.min(row, rows - box.height))
+  col = math.max(0, math.min(col - grip.grab, vim.o.columns - box.width))
+  if popup.bounds.row == row and popup.bounds.col == col then
     return
   end
   popup.anchor = { row = row, col = col }
+  popup.bounds = vim.tbl_extend("force", box, popup.anchor)
   local side = popup.sidebar
   if side.visible and api.nvim_win_is_valid(side.win) then
     local width = api.nvim_win_get_width(popup.win)
@@ -49,69 +44,117 @@ local function move(popup, grip, mouse)
       col = col + width + 1,
     })
   end
-  api.nvim_win_set_config(
-    popup.input_win,
-    { relative = "editor", row = row, col = col }
-  )
+  local offset = api.nvim_win_get_height(popup.input_win) + 2
+  api.nvim_win_set_config(popup.input_win, {
+    relative = "editor",
+    row = row,
+    col = col,
+  })
   api.nvim_win_set_config(popup.win, {
     relative = "editor",
-    row = row + grip.offset,
+    row = row + offset,
     col = col,
   })
 end
 
-local function motion(popup)
+local function update(popup, grip, row, col, resize)
+  if
+    popup.closed
+    or grip.columns ~= vim.o.columns
+    or grip.lines ~= vim.o.lines
+    or not api.nvim_win_is_valid(popup.input_win)
+    or not api.nvim_win_is_valid(popup.win)
+  then
+    return
+  end
+  if grip.grab then
+    return move(popup, grip, row, col)
+  end
+  local box = grip.box
+  local right = grip.left and box.col + box.width or nil
+  local width = box.width
+  if right then
+    width = right - col
+  elseif grip.right then
+    width = col - box.col + 1
+  end
+  local height = grip.bottom and row - box.row + 1 or box.height
+  resize(popup, width, height, box.row, box.col, right)
+end
+
+local function motion(popup, resize)
   local latest
   return function(grip, mouse)
     local pending = latest ~= nil
-    latest = { grip, mouse }
+    latest = { grip, mouse.screenrow - 1, mouse.screencol - 1 }
     if not pending then
       vim.schedule(function()
-        local update = latest
+        local event = latest
         latest = nil
-        move(popup, update[1], update[2])
+        update(popup, event[1], event[2], event[3], resize)
       end)
     end
   end
 end
 
-local function map(buf, key, on_event)
-  vim.keymap.set({ "n", "i", "x" }, key, function()
-    if on_event(vim.fn.getmousepos()) then
-      return ""
-    end
-    return key
-  end, { buffer = buf, expr = true, nowait = true })
+local function hovered(popup, win)
+  return win == popup.input_win or win == popup.win or win == popup.sidebar.win
 end
 
----Drag the workspace by its title and route clicks on sidebar entries.
----@param popup IaraAiPopup
-function M.setup(popup, on_click)
-  local grip
-  local queue = motion(popup)
-  local function press(mouse)
-    grip = grip_at(popup, mouse)
-    return grip ~= nil or on_click(popup, mouse)
+local function watch(press, drag, release)
+  local events = {}
+  for _, prefix in ipairs(CLICK_PREFIXES) do
+    events[vim.keycode(prefix .. "Mouse>")] = press
+    events[vim.keycode(prefix .. "Drag>")] = drag
+    events[vim.keycode(prefix .. "Release>")] = release
   end
-  local function drag(mouse)
-    if grip then
-      -- Apply only the most recent event once the mapping releases textlock.
-      queue(grip, mouse)
+  local listener = vim.on_key(function(key)
+    local event = events[key]
+    if event and event() then
+      return ""
     end
-    return grip ~= nil
+  end)
+  return function()
+    vim.on_key(nil, listener)
+  end
+end
+
+---Handle border gestures even when the editor or PDF keeps focus.
+---@param popup IaraAiPopup
+function M.setup(popup, on_click, resize)
+  local grip
+  local queue = motion(popup, resize)
+  local function press()
+    local mouse = vim.fn.getmousepos()
+    grip = nil
+    if not hovered(popup, mouse.winid) then
+      return false
+    end
+    grip = grip_at(popup.bounds, mouse.screenrow - 1, mouse.screencol - 1)
+    if not grip then
+      return on_click(popup, mouse)
+    end
+    grip.columns, grip.lines = vim.o.columns, vim.o.lines
+    return true
+  end
+  local function drag()
+    if not grip then
+      return false
+    end
+    grip.moved = true
+    -- Coalesce movement until the input callback releases textlock.
+    queue(grip, vim.fn.getmousepos())
+    return true
   end
   local function release()
     local held = grip
     grip = nil
+    if held and held.moved then
+      queue(held, vim.fn.getmousepos())
+    end
     return held ~= nil
   end
-  for _, buf in ipairs({ popup.buf, popup.input_buf, popup.sidebar.buf }) do
-    for _, prefix in ipairs(CLICK_PREFIXES) do
-      map(buf, prefix .. "Mouse>", press)
-      map(buf, prefix .. "Drag>", drag)
-      map(buf, prefix .. "Release>", release)
-    end
-  end
+  return watch(press, drag, release)
 end
 
 return M

@@ -1,5 +1,6 @@
 --- Browse completed Ask AI answers and open them beside the source.
 local history = require("iara.extras.ai.history")
+local origin = require("iara.extras.ai.origin")
 local layout = require("iara.features.picker.layout")
 local modal = require("iara.features.picker.modal")
 
@@ -11,6 +12,7 @@ local HINTS = {
     { "j/k", "move" },
     { "i", "search" },
     { "⏎", "open answer" },
+    { "go", "source" },
     { "*", "favorite" },
     { "b", "favorites" },
     { "d", "delete" },
@@ -41,7 +43,7 @@ local function document(entry)
   vim.list_extend(lines, { "", "## Answer", "" })
   local answer_row = #lines + 1
   vim.list_extend(lines, vim.split(record.answer, "\n", { plain = true }))
-  return lines, answer_row
+  return lines, answer_row, record.origin
 end
 
 local function editor_window()
@@ -54,7 +56,14 @@ local function editor_window()
   end)
 end
 
-local function open_answer(lines, row)
+local function go_source(ref, target, answer_win)
+  local ok, err = origin.open(ref, target, answer_win)
+  if not ok then
+    warn(err)
+  end
+end
+
+local function open_answer(lines, row, ref)
   local target = editor_window()
   if not target then
     return warn("could not find an editor window for the saved answer")
@@ -81,6 +90,12 @@ local function open_answer(lines, row)
     buffer = buf,
     desc = "Close the saved answer",
   })
+  vim.keymap.set("n", "go", function()
+    go_source(ref, target, win)
+  end, { buffer = buf, desc = "Go to the source of the saved answer" })
+  if origin.valid(ref) then
+    vim.wo[win].winbar = "%#IaraSearchFooterKey# go %* Source"
+  end
   api.nvim_win_set_cursor(win, { row, 0 })
   vim.cmd.normal({ args = { "zt" }, bang = true })
 end
@@ -89,7 +104,7 @@ local function confirm(picker, entry)
   if not entry then
     return
   end
-  local lines, row = document(entry)
+  local lines, row, ref = document(entry)
   if not lines then
     return warn(row)
   end
@@ -97,7 +112,24 @@ local function confirm(picker, entry)
     picker:close()
   end
   vim.schedule(function()
-    open_answer(lines, row)
+    open_answer(lines, row, ref)
+  end)
+end
+
+local function open_source(picker, entry)
+  if not entry then
+    return
+  end
+  local record, err = history.read(entry.id)
+  if not record then
+    return warn(err)
+  end
+  if not origin.valid(record.origin) then
+    return warn("this answer has no saved source location")
+  end
+  picker:close()
+  vim.schedule(function()
+    go_source(record.origin, editor_window())
   end)
 end
 
@@ -186,6 +218,7 @@ end
 
 local function picker_actions(state, controls)
   local actions = controls:actions()
+  actions.iara_answer_source = open_source
   actions.iara_save_answer = function(picker, entry)
     set_favorite(picker, entry, state)
   end
@@ -205,6 +238,7 @@ local function picker_keys(window)
   keys["*"] = "iara_save_answer"
   keys.b = "iara_saved_answers"
   keys.d = "iara_delete_answer"
+  keys.go = "iara_answer_source"
   for _, key in ipairs({ "s", "v", "<c-s>", "<c-v>", "<c-t>", "<c-q>" }) do
     keys[key] = false
   end

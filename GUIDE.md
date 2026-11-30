@@ -528,6 +528,11 @@ copy its answer. In a narrow terminal, `Ctrl-l` opens the session menu.
 Pause auto-scroll from the sidebar or action menu to read an earlier
 answer while a new one streams.
 Drag the top border with the left mouse button to move the workspace.
+Drag either side or the bottom border to resize it. The bottom corners
+resize both dimensions. Dragging also works while the editor keeps focus.
+Use `Alt-h` / `Alt-l` to change the width and `Alt-k` / `Alt-j` to change
+the height inside Ask AI, including while typing. The `Ctrl-g` menu can
+reset the size.
 Use `Space aq` from the editor to resume a conversation left in a corner.
 Inside Ask AI, use **Back to editor** in the `Ctrl-g` menu to keep the
 conversation open while working on the file. `Tab` switches between the
@@ -542,6 +547,10 @@ the answer as you move through the results. `Enter` opens the full answer
 in a read-only Markdown split, with the cursor on the answer. Press `*`
 to mark an answer as a favorite, `b` to filter favorites or `d` to delete
 an entry after confirmation.
+Press `go` in the history list or in the saved answer to jump to its
+source. For code, Iara looks for the original line near its recorded
+position. For PDFs, it opens the recorded page and scrolls to the excerpt
+when its position is available. Older records can still open their answer.
 
 Each question runs the CLI once, read-only and without tools (Claude
 Code with no tools and no MCP servers, Codex in its read-only sandbox),

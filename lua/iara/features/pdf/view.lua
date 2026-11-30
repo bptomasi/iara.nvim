@@ -149,7 +149,7 @@ local function unmap_scroll_keys(view)
   view.scroll_keys = {}
 end
 
-local function use_text(view, reason)
+local function use_text(view, reason, page)
   clear_selections(view)
   search_ui.reset(view)
   unmap_selection_keys(view)
@@ -158,7 +158,9 @@ local function use_text(view, reason)
   detail.close(view.detail, view.panes)
   local display = vim.fn.win_findbuf(view.buf)[1]
   local pane = display and window_layout(view, display)
-  if pane and pane.pages then
+  if page then
+    view.page = page
+  elseif pane and pane.pages then
     local row = view.virtual and view.tops[display]
       or api.nvim_win_get_cursor(display)[1]
     view.page = layout.page_at(pane.pages, row)
@@ -1057,7 +1059,8 @@ local function reveal_search(view)
     return
   end
   view.search_target = nil
-  local row = slot.row + math.floor(mark.top * slot.height)
+  local offset = math.min(slot.height - 1, math.floor(mark.top * slot.height))
+  local row = slot.row + offset
   local margin = math.floor(api.nvim_win_get_height(win) / 3)
   local top = math.max(slot.row, row - margin)
   if view.virtual then
@@ -1618,7 +1621,7 @@ local function zoom(view, change)
   end
 end
 
-local function start(view, info, err)
+local function start(view, info, err, initial_page)
   if not info then
     return show_text(view, { err or "Could not read PDF." })
   end
@@ -1631,7 +1634,7 @@ local function start(view, info, err)
   view.graphical = view.dir ~= nil
   view.virtual = view.graphical and graphics.virtual_scroll()
   if not view.graphical then
-    return use_text(view, reason)
+    return use_text(view, reason, initial_page)
   end
   bind_scroll_keys(view)
   bind_pan(view)
@@ -1829,11 +1832,63 @@ end
 
 local function display_search_match(view, win, page, mark)
   view.scroll_key = nil
+  view.detail_direction = nil
   view.search_target = { win = win, page = page, mark = mark }
   if not view.graphical then
     go(view, page)
   end
   redraw_search(view)
+end
+
+local function location_page(view, request, count)
+  local win = request.win
+  if
+    not api.nvim_win_is_valid(win) or api.nvim_win_get_buf(win) ~= view.buf
+  then
+    return
+  end
+  return math.min(request.page, count)
+end
+
+local function reveal_location(view, request, page)
+  if view.graphical then
+    local position = request.position or { top = 0, left = 0.5 }
+    display_search_match(view, request.win, page, position)
+  else
+    api.nvim_win_call(request.win, function()
+      go(view, page)
+    end)
+  end
+end
+
+local function metadata_ready(view, info, err)
+  local request = view.pending_location
+  view.pending_location = nil
+  local page = info and request and location_page(view, request, info.count)
+  start(view, info, err, page)
+  if page and view.graphical then
+    reveal_location(view, request, page)
+  end
+end
+
+---Reveal a saved position once the PDF metadata and viewport are ready.
+function M.reveal(win, page, position)
+  local view = views[api.nvim_win_get_buf(win)]
+  if not view or view.closed then
+    return nil, "the source is not open in the Iara PDF viewer"
+  end
+  local request = { win = win, page = page, position = position }
+  if not view.document:check() then
+    request.position = nil
+    view.pending_location = request
+  elseif view.info then
+    reveal_location(view, request, math.min(page, view.info.count))
+  elseif view.job then
+    view.pending_location = request
+  else
+    return nil, "the source PDF could not be read"
+  end
+  return true
 end
 
 local search_hooks = {
@@ -1958,7 +2013,7 @@ local function ask_selection(view, win, selection)
   if not ai or not selection or not selection.cursor then
     return vim.notify("Select PDF text first.", vim.log.levels.INFO)
   end
-  selection:read(function(text, first, last, err)
+  selection:read(function(text, first, last, err, position)
     if
       api.nvim_get_current_win() ~= win
       or api.nvim_get_current_buf() ~= view.buf
@@ -1969,7 +2024,14 @@ local function ask_selection(view, win, selection)
       return vim.notify(err, vim.log.levels.WARN)
     end
     if text and text:find("%S") then
-      ai.ask_pdf(view.buf, vim.fs.basename(view.path), text, first, last)
+      ai.ask_pdf(
+        view.buf,
+        vim.fs.basename(view.path),
+        text,
+        first,
+        last,
+        position
+      )
     end
   end, ai.PDF_SELECTION_LIMIT)
 end
@@ -2263,6 +2325,12 @@ end
 
 local function reload(view)
   local reading = reading_state(view)
+  if view.pending_location then
+    reading.pending_location = {
+      win = view.pending_location.win,
+      page = view.pending_location.page,
+    }
+  end
   unmap_selection_keys(view)
   close(view)
   M.open(view.buf, reading)
@@ -2314,7 +2382,7 @@ function M.open(bufnr, reading)
   view.job = source.info(view.path, function(info, err)
     view.job = nil
     if not view.closed and view.document:check() then
-      start(view, info, err)
+      metadata_ready(view, info, err)
     end
   end)
 end

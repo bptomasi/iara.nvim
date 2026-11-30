@@ -1155,4 +1155,25 @@ T["the PDF contents centers a Find files-sized frame"] = function()
   end
 end
 
+T["Ask AI history opens the source directly from its picker"] = function()
+  local file = helpers.temp_dir() .. "/a % source.lua"
+  helpers.write_file(file, "-- first line\nlocal value = 1\n")
+  child.lua(
+    [[
+    local path = ...
+    local history = require("iara.extras.ai.history")
+    assert(history.save({ question = "Find my source", answer = "An answer",
+      backend = "codex" }, "a % source.lua:2",
+      { kind = "text", path = path, row = 1, col = 6 }))
+    require("iara.extras.ai.history_picker").open("Find my source")
+  ]],
+    { file }
+  )
+  wait_for([[T.picker() ~= nil and T.current() ~= nil]])
+  child.type_keys("go")
+  wait_for("vim.api.nvim_buf_get_name(0) == ...", { file })
+  eq(child.api.nvim_win_get_cursor(0), { 2, 6 })
+  eq(child.bo.buflisted, true)
+end
+
 return T
