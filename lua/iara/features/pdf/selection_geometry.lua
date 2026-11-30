@@ -24,6 +24,7 @@ function M.boxes(marks, slot, cell, crop, clip_top, clip_height, native)
         top = first,
         bottom = last,
         caret = mark.caret,
+        kind = mark.kind,
       }
     end
   end

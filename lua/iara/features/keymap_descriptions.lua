@@ -160,10 +160,17 @@ local DETAILS = {
     .. " a number to go directly to that page.",
   ["Go to PDF page by number"] = "Prompts for a page number."
     .. " You can also type : followed by the page number and press Enter.",
+  ["Open PDF contents"] = "Shows the PDF's sections. Press Enter to jump.",
+  ["Search PDF forward"] = "Finds literal text forward through the document.",
+  ["Search PDF backward"] = "Finds literal text backward through the document.",
+  ["Next PDF search match"] = "Repeats the last PDF search in its direction.",
+  ["Previous PDF search match"] = "Repeats the last PDF search in reverse.",
+  ["Clear PDF selection or search highlights"] = "Clears the selection or hides"
+    .. " PDF search highlights.",
   ["Scroll PDF"] = "Moves vertically through the document. With keyboard"
     .. " scrolling, hold j or k for normal speed, or tap twice and hold"
-    .. " the second press for four lines per repeat.",
-  ["Scroll PDF quickly"] = "Moves four lines for each press or repeat."
+    .. " the second press for six lines per repeat.",
+  ["Scroll PDF quickly"] = "Moves six lines for each press or repeat."
     .. " Use J to move down and K to move up.",
   ["Pan PDF horizontally"] = "Moves across the zoomed page in the current"
     .. " pane. Use it to reach content beyond either edge.",

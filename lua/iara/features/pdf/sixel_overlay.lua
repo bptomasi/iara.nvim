@@ -12,6 +12,7 @@ local function clip_marks(boxes, top, height, left, right)
       left = math.max(0, box.left - left),
       right = math.min(right, box.right) - left,
       caret = box.caret,
+      kind = box.kind,
     }
     if mark.top < mark.bottom and mark.left < mark.right then
       marks[#marks + 1] = mark

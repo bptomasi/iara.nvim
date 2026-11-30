@@ -1,4 +1,4 @@
---- Schedule one raster job around the visible and adjacent PDF pages.
+--- Prioritize visible PDF pages over detail and prefetch work.
 local M = {}
 
 function M.scroll_delay(view)
@@ -17,7 +17,7 @@ end
 local function cancel_obsolete(view, wanted, urgent)
   if view.batch then
     local batch = view.batch
-    local working = view.virtual and batch.next or nil
+    local working = batch.next
     local obsolete = batch.next <= batch.last and not wanted[batch.next]
     -- A streamed batch on the visible page can deliver it directly.
     if (urgent and urgent ~= working) or view.zoom_at or obsolete then
@@ -66,13 +66,15 @@ function M.dispatch(view, pages, wanted, visible, neighbor, work)
     work.warm(view, neighbor)
   end
   if view.job then
-    return cancel_obsolete(view, wanted, urgent)
+    local working = view.batch and view.batch.next or view.loading
+    if not (urgent and urgent ~= working and work.preempt(view)) then
+      return cancel_obsolete(view, wanted, urgent)
+    end
   end
   if urgent then
-    local size = M.scroll_delay(view) > 0 and work.adjacent_size(view, urgent)
-    return work.load(view, urgent, false, size or nil)
+    return work.load(view, urgent, false, work.adjacent_size(view, urgent))
   end
-  if view.zoom_at or (view.detail and view.detail.work) then
+  if view.retiring or view.zoom_at or (view.detail and view.detail.work) then
     return
   end
   local sharpen = work.sharpen(view, pages, visible)

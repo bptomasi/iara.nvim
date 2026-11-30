@@ -3,22 +3,31 @@
 local spans = require("iara.features.pdf.sixel_spans")
 local M = {}
 local palette_cache = setmetatable({}, { __mode = "k" })
+local tints = {
+  search = { 31, 25, 7 },
+  match = { 32, 17, 5 },
+  selection = { 9, 19, 32 },
+}
+local paint_order = { "search", "match", "selection" }
 
-local function tinted_palette(raster)
-  local cached = palette_cache[raster]
+local function tinted_palette(raster, kind)
+  palette_cache[raster] = palette_cache[raster] or {}
+  local variants = palette_cache[raster]
+  local cached = variants[kind]
   if not cached then
+    local tint = tints[kind]
     cached = raster.palette:gsub(
       "#(%d+);2;(%d+);(%d+);(%d+)",
       function(id, r, g, b)
         return ("#%s;2;%d;%d;%d"):format(
           id,
-          math.floor(r * 0.68 + 9),
-          math.floor(g * 0.68 + 19),
-          math.floor(b * 0.68 + 32)
+          math.floor(r * 0.68 + tint[1]),
+          math.floor(g * 0.68 + tint[2]),
+          math.floor(b * 0.68 + tint[3])
         )
       end
     )
-    palette_cache[raster] = cached
+    variants[kind] = cached
   end
   return cached
 end
@@ -29,9 +38,12 @@ local function prepare(boxes)
     if box.caret then
       caret = box
     else
+      local kind = box.kind or "selection"
+      selected[kind] = selected[kind] or {}
+      local bands = selected[kind]
       for index = math.floor(box.top / 6), math.floor((box.bottom - 1) / 6) do
-        selected[index] = selected[index] or {}
-        selected[index][#selected[index] + 1] = box
+        bands[index] = bands[index] or {}
+        bands[index][#bands[index] + 1] = box
       end
     end
   end
@@ -61,16 +73,11 @@ local function caret_packet(width, height, caret)
   return table.concat(out)
 end
 
-function M.pack(frame, boxes)
-  if #boxes == 0 then
-    return
-  end
-  local selected, caret = prepare(boxes)
-  local width, height = frame.raster.width, frame.height or #frame.bands * 6
-  local out = packet(width, height, tinted_palette(frame.raster))
+local function tint_packet(frame, width, height, bands, kind)
+  local out = packet(width, height, tinted_palette(frame.raster, kind))
   for band, data in ipairs(frame.bands) do
     local index = band - 1
-    for _, box in ipairs(selected[index] or {}) do
+    for _, box in ipairs(bands[index] or {}) do
       spans.clip(out, data, box, bits_in(box, index))
       out[#out + 1] = "$"
     end
@@ -79,7 +86,23 @@ function M.pack(frame, boxes)
     end
   end
   out[#out + 1] = "\27\\"
-  return table.concat(out), caret and caret_packet(width, height, caret)
+  return table.concat(out)
+end
+
+function M.pack(frame, boxes)
+  local selected, caret = prepare(boxes)
+  local width, height = frame.raster.width, frame.height or #frame.bands * 6
+  local packets = {}
+  for _, kind in ipairs(paint_order) do
+    if selected[kind] then
+      packets[#packets + 1] =
+        tint_packet(frame, width, height, selected[kind], kind)
+    end
+  end
+  if caret then
+    packets[#packets + 1] = caret_packet(width, height, caret)
+  end
+  return packets
 end
 
 local function box_key(box)
@@ -88,7 +111,7 @@ local function box_key(box)
     box.right,
     box.top,
     box.bottom,
-    box.caret and "caret" or "range"
+    box.caret and "caret" or box.kind or "selection"
   )
 end
 

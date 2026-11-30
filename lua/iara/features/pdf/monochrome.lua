@@ -177,6 +177,7 @@ function M.discard(entry)
   if request.job then
     request.job:cancel("PDF reading colors changed")
   elseif request.ready then
+    require("iara.features.pdf.graphics").forget(request.path)
     vim.uv.fs_unlink(request.path)
   end
 end

@@ -98,6 +98,28 @@ local function even_share(total, fraction)
   return math.max(size - size % 2, 2)
 end
 
+local function frame_width(wide)
+  local columns = vim.o.columns
+  return wide and even_share(columns, 0.9) or math.floor(columns * 0.95)
+end
+
+local function frame_height(wide)
+  local lines = vim.o.lines
+  return wide and math.floor(lines * 0.85) or even_share(lines, 0.9)
+end
+
+---The size of the results pane of the two-pane picker.
+---The dimensions inside its outer border include the prompt divider.
+function M.results_size(wide)
+  local width, height = frame_width(wide), frame_height(wide)
+  local pane_width = wide and width / 2 or width
+  local pane_height = wide and height or height / 2
+  return {
+    width = math.max(1, pane_width - 2),
+    height = math.max(3, pane_height - 2),
+  }
+end
+
 ---The results frame: the prompt (top edge, title, separator) over the
 ---list (sides, bottom edge, footer).
 ---@param size table? Box size fields (`width`, `height`, ...).
@@ -136,18 +158,18 @@ function M.layout()
     -- No `~` past the end of a short file, as in editor windows.
     wo = { fillchars = "eob: " },
   }
-  if vim.o.columns >= M.WIDE_COLUMNS then
-    local width = function()
-      return even_share(vim.o.columns, 0.9)
-    end
-    local box = { box = "horizontal", width = width, height = 0.85 }
-    return vim.list_extend(box, { results, preview })
-  end
-  local height = function()
-    return even_share(vim.o.lines, 0.9)
-  end
-  local box = { box = "vertical", width = 0.95, height = height }
-  return vim.list_extend(box, { results, preview })
+  local wide = vim.o.columns >= M.WIDE_COLUMNS
+  return {
+    box = wide and "horizontal" or "vertical",
+    width = function()
+      return frame_width(wide)
+    end,
+    height = function()
+      return frame_height(wide)
+    end,
+    results,
+    preview,
+  }
 end
 
 ---Lines of a compact picker's frame around its prompt and list.

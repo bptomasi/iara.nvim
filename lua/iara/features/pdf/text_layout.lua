@@ -25,28 +25,39 @@ end
 
 ---Poppler reports exact line and word boxes. Estimate the positions of
 ---individual graphemes within each word and keep its original UTF-8 text.
-function M.parse(tsv)
-  local lines, line, width, height = {}, nil, nil, nil
+function M.parse_pages(tsv)
+  local pages, lines, line, width, height = {}, nil, nil, nil, nil
+  local first
   for row in tsv:gmatch("[^\r\n]+") do
-    local level, x, y, w, h, text = row:match(
-      "^(%d)\t%d+\t%d+\t%d+\t%d+\t%d+\t([%d.%-]+)\t([%d.%-]+)"
+    local level, page, x, y, w, h, text = row:match(
+      "^(%d)\t(%d+)\t%d+\t%d+\t%d+\t%d+\t([%d.%-]+)\t([%d.%-]+)"
         .. "\t([%d.%-]+)\t([%d.%-]+)\t[^\t]+\t(.*)$"
     )
-    if level then
-      x, y, w, h = tonumber(x), tonumber(y), tonumber(w), tonumber(h)
-      if level == "1" and w > 0 and h > 0 then
+    x, y, w, h = tonumber(x), tonumber(y), tonumber(w), tonumber(h)
+    if level == "1" then
+      finish(line, lines)
+      line, width, height = nil, nil, nil
+      if w > 0 and h > 0 then
+        page = tonumber(page)
+        lines = {}
+        pages[page] = lines
+        first = first or page
         width, height = w, h
-      elseif width and level == "4" then
-        finish(line, lines)
-        line =
-          { top = y / height, bottom = (y + h) / height, x = {}, parts = {} }
-      elseif line and level == "5" and text ~= "" then
-        add_word(line, text, x / width, (x + w) / width)
       end
+    elseif width and level == "4" then
+      finish(line, lines)
+      line = { top = y / height, bottom = (y + h) / height, x = {}, parts = {} }
+    elseif line and level == "5" and text ~= "" then
+      add_word(line, text, x / width, (x + w) / width)
     end
   end
   finish(line, lines)
-  return lines
+  return pages, first
+end
+
+function M.parse(tsv)
+  local pages, first = M.parse_pages(tsv)
+  return pages[first] or {}
 end
 
 function M.column(line, x)

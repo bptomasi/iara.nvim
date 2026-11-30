@@ -66,6 +66,32 @@ function M.info(path, callback)
   end)
 end
 
+function M.outline(path, callback)
+  -- Poppler includes the whole outline even when only page one is
+  -- converted. Ignore images so it never creates auxiliary files.
+  local argv = {
+    "pdftohtml",
+    "-xml",
+    "-i",
+    "-stdout",
+    "-q",
+    "-f",
+    "1",
+    "-l",
+    "1",
+    path,
+  }
+  return run(path, argv, {
+    timeout = 8000,
+    stdout = { max_bytes = 4 * 1024 * 1024 },
+  }, function(output, err)
+    if not output then
+      return callback(nil, err)
+    end
+    callback(require("iara.features.pdf.outline").parse(output))
+  end)
+end
+
 function M.directory()
   return vim.uv.fs_mkdtemp(vim.fn.tempname() .. "-pdf-XXXXXX")
 end
@@ -192,23 +218,31 @@ function M.batch(path, first, last, dir, size, format, callback, on_page)
   end)
 end
 
-function M.text(path, page, callback)
-  local number = tostring(page)
-  return run(path, {
+local function text_command(path, first, last, format)
+  return {
     "pdftotext",
     "-f",
-    number,
+    tostring(first),
     "-l",
-    number,
-    "-layout",
+    tostring(last),
+    format,
     path,
     "-",
-  }, { timeout = 15000 }, function(output, err)
+  }
+end
+
+local function text_lines(output)
+  local clean = output:gsub("[%z\r\f]", "")
+  return vim.split(clean, "\n", { plain = true, trimempty = true })
+end
+
+function M.text(path, page, callback)
+  local argv = text_command(path, page, page, "-layout")
+  return run(path, argv, { timeout = 15000 }, function(output, err)
     if not output then
       return callback(nil, err)
     end
-    local clean = output:gsub("[%z\r\f]", "")
-    local lines = vim.split(clean, "\n", { plain = true, trimempty = true })
+    local lines = text_lines(output)
     if #lines == 0 then
       lines = { "This page has no extractable text." }
     end
@@ -217,16 +251,33 @@ function M.text(path, page, callback)
 end
 
 function M.text_layout(path, page, callback)
-  local number = tostring(page)
-  local argv = { "pdftotext", "-f", number, "-l", number, "-tsv", path, "-" }
+  return M.search_pages(path, page, page, true, function(pages, err)
+    callback(pages and (pages[page] or {}), err)
+  end)
+end
+
+function M.search_pages(path, first, last, graphical, callback)
+  local format = graphical and "-tsv" or "-layout"
+  local argv = text_command(path, first, last, format)
   return run(path, argv, {
     timeout = 15000,
-    stdout = { max_bytes = 4 * 1024 * 1024 },
+    stdout = { max_bytes = (last - first + 1) * 4 * 1024 * 1024 },
   }, function(output, err)
     if not output then
       return callback(nil, err)
     end
-    callback(require("iara.features.pdf.text_layout").parse(output))
+    if graphical then
+      local pages = require("iara.features.pdf.text_layout").parse_pages(output)
+      return callback(pages)
+    end
+    local pages = {}
+    for index, body in ipairs(vim.split(output, "\f", { plain = true })) do
+      if first + index - 1 > last then
+        break
+      end
+      pages[first + index - 1] = text_lines(body)
+    end
+    callback(pages)
   end)
 end
 

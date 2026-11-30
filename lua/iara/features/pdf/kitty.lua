@@ -1,18 +1,21 @@
 --- Composite Kitty PDF pages from rectangular placements of each PNG.
 local geometry = require("iara.features.pdf.geometry")
+local images = require("iara.features.pdf.kitty_images")
 local protocol = require("iara.features.pdf.kitty_protocol")
 local api = vim.api
 
 local M = {}
-local pictures = {}
-local next_id = 0xB1000000
-local pending, registered = false, false
+local pictures, outgoing = {}, {}
+local next_placement = 0
+local pending, registered, exiting = false, false, false
 
-local function picture_bounds(picture)
-  local win, rect = picture.win, picture.rect
+local function screen_for(win, screens, layers)
+  if screens[win] ~= nil then
+    return screens[win]
+  end
+  screens[win] = false
   if
     not api.nvim_win_is_valid(win)
-    or api.nvim_win_get_buf(win) ~= picture.buf
     or api.nvim_win_get_tabpage(win) ~= api.nvim_get_current_tabpage()
     or api.nvim_win_get_config(win).hide
   then
@@ -23,54 +26,70 @@ local function picture_bounds(picture)
   if origin.row == 0 or origin.col == 0 then
     return
   end
-  local viewport = {
+  local screen = {
+    buf = api.nvim_win_get_buf(win),
     row = origin.row,
     col = origin.col,
     rows = api.nvim_win_get_height(win),
     cols = info.width - info.textoff,
+    top = info.topline,
+    covered = geometry.overlays(win, layers),
   }
+  screens[win] = screen
+  return screen
+end
+
+local function picture_bounds(picture, screens, layers)
+  local screen = screen_for(picture.win, screens, layers)
+  if not screen or screen.buf ~= picture.buf then
+    return
+  end
+  local rect = picture.rect
   local page = {
-    row = origin.row + rect.y - (rect.preview and 0 or info.topline - 1),
-    col = origin.col + rect.x,
+    row = screen.row + rect.y - (rect.preview and 0 or screen.top - 1),
+    col = screen.col + rect.x,
     rows = rect.height,
     cols = rect.width,
   }
-  return page, geometry.intersection(page, viewport)
+  local visible = geometry.intersection(page, screen)
+  return page, visible and geometry.uncovered(visible, screen.covered)
 end
 
-local function upload(picture, out)
-  local control = ("a=t,f=100,q=2,i=%d,"):format(picture.id)
-  if not vim.env.SSH_CONNECTION and not vim.env.SSH_TTY then
-    out[#out + 1] =
-      protocol.packet(control .. "t=f", vim.base64.encode(picture.path))
-    return true
+local function same_rect(a, b)
+  return a == b
+    or (
+      a
+      and b
+      and a.row == b.row
+      and a.col == b.col
+      and a.rows == b.rows
+      and a.cols == b.cols
+    )
+end
+
+local function placement_id(picture, index)
+  if not picture.ids[index] then
+    next_placement = next_placement + 1
+    picture.ids[index] = next_placement
   end
-  local file, err = io.open(picture.path, "rb")
-  if not file then
-    return nil, err
-  end
-  local png, read_err = file:read("*a")
-  file:close()
-  if not png then
-    return nil, read_err
-  end
-  protocol.chunks(control, vim.base64.encode(png), out)
-  return true
+  return picture.ids[index]
 end
 
 local function placement(picture, page, rect, index)
-  local x = math.floor((rect.col - page.col) * picture.width / page.cols)
-  local y = math.floor((rect.row - page.row) * picture.height / page.rows)
+  local image = picture.image
+  local x = math.floor((rect.col - page.col) * image.width / page.cols)
+  local y = math.floor((rect.row - page.row) * image.height / page.rows)
   local right =
-    math.floor((rect.col - page.col + rect.cols) * picture.width / page.cols)
+    math.floor((rect.col - page.col + rect.cols) * image.width / page.cols)
   local bottom =
-    math.floor((rect.row - page.row + rect.rows) * picture.height / page.rows)
-  local control = "a=p,q=2,C=1,z=-1,i=%d,p=%d,x=%d,y=%d,w=%d,h=%d,c=%d,r=%d"
+    math.floor((rect.row - page.row + rect.rows) * image.height / page.rows)
+  local control = "a=p,q=%d,C=1,z=-1,i=%d,p=%d,x=%d,y=%d,w=%d,h=%d,c=%d,r=%d"
   return protocol.move(rect.row, rect.col)
     .. protocol.packet(
       control:format(
-        picture.id,
-        index,
+        image.can_retry and 1 or 2,
+        image.id,
+        placement_id(picture, index),
         x,
         y,
         math.max(1, right - x),
@@ -82,51 +101,56 @@ local function placement(picture, page, rect, index)
 end
 
 local function erase_placement(picture, index)
-  return protocol.packet(("a=d,d=i,q=2,i=%d,p=%d"):format(picture.id, index))
+  return protocol.packet(
+    ("a=d,d=i,q=2,i=%d,p=%d"):format(picture.image.id, picture.ids[index])
+  )
 end
 
-local function update(picture, layers, out)
-  local page, visible = picture_bounds(picture)
-  local parts = visible
-      and geometry.uncovered(visible, geometry.overlays(picture.win, layers))
-    or {}
-  if
-    vim.deep_equal(parts, picture.parts) and vim.deep_equal(page, picture.page)
-  then
+local function upload(picture, out)
+  local ok, err = images.upload(picture.image, out)
+  if not ok then
+    picture:clear()
+    if picture.rect.on_error then
+      vim.schedule(function()
+        picture.rect.on_error(err)
+      end)
+    end
+  end
+  return ok
+end
+
+local function update(picture, screens, layers, out)
+  local page, parts = picture_bounds(picture, screens, layers)
+  parts = parts or {}
+  if #parts > 0 and not upload(picture, out) then
     return
   end
-  if #parts > 0 and not picture.uploaded then
-    local ok, err = upload(picture, out)
-    if not ok then
-      picture:clear()
-      if picture.rect.on_error then
-        vim.schedule(function()
-          picture.rect.on_error(err)
-        end)
-      end
-      return
-    end
-    picture.uploaded = true
-  end
+  local revision = picture.image.revision
+  local moved = not same_rect(page, picture.page)
+    or picture.revision ~= revision
   for index, part in ipairs(parts) do
-    out[#out + 1] = placement(picture, page, part, index)
+    if moved or not same_rect(part, picture.parts[index]) then
+      out[#out + 1] = placement(picture, page, part, index)
+    end
   end
   for index = #parts + 1, #picture.parts do
     out[#out + 1] = erase_placement(picture, index)
   end
-  picture.page, picture.parts = page, parts
+  picture.page, picture.parts, picture.revision = page, parts, revision
 end
 
 function M.refresh()
-  if pending or not next(pictures) then
+  if exiting or pending or (#outgoing == 0 and not next(pictures)) then
     return
   end
   pending = true
   vim.schedule(function()
     pending = false
-    local out, layers = {}, geometry.layered_windows()
-    for _, picture in pairs(pictures) do
-      update(picture, layers, out)
+    local out, screens = outgoing, {}
+    local layers = geometry.layered_windows()
+    outgoing = {}
+    for picture in pairs(pictures) do
+      update(picture, screens, layers, out)
     end
     protocol.send(out)
     local selection = package.loaded["iara.features.pdf.kitty_selection"]
@@ -142,31 +166,51 @@ local function register()
     api.nvim_set_decoration_provider(api.nvim_create_namespace("iara.kitty"), {
       on_end = M.refresh,
     })
+    api.nvim_create_autocmd("TermResponse", {
+      callback = function(args)
+        if args.data and images.missing(args.data.sequence) then
+          M.refresh()
+        end
+      end,
+    })
+    api.nvim_create_autocmd("VimLeavePre", {
+      callback = function()
+        exiting = true
+        images.clear(outgoing)
+        protocol.send(outgoing)
+        outgoing = {}
+      end,
+    })
   end
+end
+
+function M.forget(path)
+  images.forget(path, outgoing)
+  M.refresh()
 end
 
 function M.picture(path, win, buf, rect)
   register()
-  local width, height = require("iara.features.pdf.image_size").read(path)
-  next_id = next_id + 1
   local picture = {
-    id = next_id,
-    path = path,
+    image = images.hold(path),
     win = win,
     buf = buf,
     rect = rect,
-    width = width,
-    height = height,
     parts = {},
+    ids = {},
   }
   function picture:clear()
-    pictures[self.id] = nil
-    if self.uploaded then
-      protocol.send({ protocol.packet(("a=d,d=I,q=2,i=%d"):format(self.id)) })
-      self.uploaded = false
+    if not pictures[self] then
+      return
     end
+    pictures[self] = nil
+    for index in ipairs(self.parts) do
+      outgoing[#outgoing + 1] = erase_placement(self, index)
+    end
+    images.release(self.image, outgoing)
+    M.refresh()
   end
-  pictures[picture.id] = picture
+  pictures[picture] = true
   M.refresh()
   return picture
 end

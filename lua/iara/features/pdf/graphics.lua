@@ -110,6 +110,8 @@ end
 function M.forget(path)
   if sixel then
     sixel.forget(path)
+  elseif kitty then
+    kitty.forget(path)
   end
 end
 
@@ -126,6 +128,8 @@ end
 function M.retain(path, replacement, max_size)
   if sixel then
     sixel.retain(path, replacement, max_size)
+  elseif kitty then
+    kitty.forget(path)
   end
 end
 

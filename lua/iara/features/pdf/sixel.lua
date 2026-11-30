@@ -100,7 +100,8 @@ local function placement(picture, region)
   if last <= first or rect.x < 0 or rect.x + cols > region.width then
     return
   end
-  local cell = size().cell_height
+  local metrics = size()
+  local cell = metrics.cell_height
   return {
     row = region.row + first,
     col = region.col + rect.x,
@@ -109,6 +110,7 @@ local function placement(picture, region)
     skip = math.floor((first - y) * cell),
     height = math.floor((last - first) * cell),
     cell = cell,
+    cell_width = metrics.cell_width,
   }
 end
 
@@ -152,7 +154,6 @@ local function collect_picture(picture, region, focused)
     slice.marks = picture.rect.selection and picture.rect.selection()
     if slice.marks then
       slice.mark_rect = picture.rect
-      region.marked = true
     end
     region.slices[#region.slices + 1] = slice
     region.preview = preview
@@ -208,17 +209,13 @@ local function paint_marks(out, slice, boxes)
   if not slice.marks then
     return
   end
-  local tint, caret = require("iara.features.pdf.sixel_selection").pack(
+  local packets = require("iara.features.pdf.sixel_selection").pack(
     slice.frame,
     boxes or mark_boxes(slice)
   )
-  if tint then
+  for _, packet in ipairs(packets) do
     out[#out + 1] = move(slice.row, slice.col)
-    out[#out + 1] = tint
-  end
-  if caret then
-    out[#out + 1] = move(slice.row, slice.col)
-    out[#out + 1] = caret
+    out[#out + 1] = packet
   end
 end
 
@@ -394,10 +391,14 @@ end
 local function keep_previous_frame(region, before)
   -- Replacing only the ready slices can expose an unrendered page as a
   -- black rectangle. Keep the whole previous frame until every slice fits.
-  if region.waiting and before and not before.preview then
+  if
+    region.waiting
+    and before
+    and not before.preview
+    and (#region.slices == 0 or region.document == before.document)
+  then
     region.document = before.document
     region.slices = before.slices
-    region.marked = before.marked
   end
 end
 
@@ -405,8 +406,6 @@ local function scroll_pages(win, before, region)
   if
     not before
     or not region.document
-    or before.marked
-    or region.marked
     or before.document == region.document
     or region.col ~= 1
     or region.width ~= vim.o.columns
@@ -497,9 +496,9 @@ local function paint_exposed(out, region)
       out[#out + 1] = part.bytes
       if part.marks and #part.marks > 0 then
         local marks = require("iara.features.pdf.sixel_selection")
-        local tint, caret = marks.pack(part.frame, part.marks)
-        out[#out + 1] = position .. tint
-        out[#out + 1] = caret and (position .. caret) or nil
+        for _, packet in ipairs(marks.pack(part.frame, part.marks)) do
+          out[#out + 1] = position .. packet
+        end
       end
     end
   end

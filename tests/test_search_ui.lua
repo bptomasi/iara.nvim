@@ -1118,4 +1118,41 @@ T["the list and the preview are equal panes"] = function()
   eq(frames.preview.row, frames.list.row + frames.list.height + 2)
   child.o.columns = 140
 end
+
+local function screen_frame(input, list)
+  return {
+    position = child.fn.win_screenpos(input),
+    width = child.api.nvim_win_get_width(input),
+    height = child.api.nvim_win_get_height(list) + 2,
+  }
+end
+
+T["the PDF contents centers a Find files-sized frame"] = function()
+  for _, size in ipairs({ { 146, 52 }, { 121, 51 }, { 100, 49 } }) do
+    child.o.columns, child.o.lines = unpack(size)
+    open({ mode = "files", query = "needle" })
+    local input, list = unpack(child.lua([[
+      local picker = T.picker()
+      return { picker.input.win.win, picker.list.win.win }
+    ]]))
+    local results = screen_frame(input, list)
+    close_picker()
+    local prompt, sections = unpack(child.lua([[
+      local outline = require("iara.features.pdf.outline_view")
+      local entries = { { title = "Chapter", depth = 0, page = 1 } }
+      local reader = vim.api.nvim_get_current_win()
+      local state = outline.open(reader, entries, 1, function() end)
+      return { state.input_win, state.win }
+    ]]))
+    local frame = screen_frame(prompt, sections)
+    eq(frame.width, results.width)
+    eq(frame.height, results.height)
+    eq(frame.position, {
+      math.floor((size[2] - frame.height) / 2),
+      math.floor((size[1] - frame.width) / 2),
+    })
+    child.type_keys("q")
+  end
+end
+
 return T

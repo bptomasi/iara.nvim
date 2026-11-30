@@ -146,6 +146,46 @@ T["a numeric command jumps to a page only in a PDF buffer"] = function()
   eq(child.api.nvim_win_get_cursor(0)[1], 2)
 end
 
+T["search matches Unicode across lines and drops stale work"] = function()
+  local found = child.lua([[
+    local Search = require("iara.features.pdf.search")
+    local source = require("iara.features.pdf.source")
+    local callbacks, cancelled = {}, 0
+    source.search_pages = function(_, first, last, _, done)
+      callbacks[#callbacks + 1] = { first, last, done }
+      return { cancel = function() cancelled = cancelled + 1 end }
+    end
+    vim.o.ignorecase, vim.o.smartcase = true, true
+    local old = Search.new("fixture", 12, "earlier", false, function()
+      return true
+    end)
+    old:move(1, 1, 1, 1, 1, true, function()
+      error("cancelled search moved the cursor")
+    end)
+    old:cancel()
+    local search = Search.new("fixture", 12, "café .linha", false,
+      function() return true end)
+    local result
+    search:move(1, 1, 1, 1, 1, true, function(match, page)
+      result = { match, page }
+    end)
+    callbacks[1][3]({ [1] = { "earlier" } })
+    callbacks[2][3]({ [3] = { "  CAFÉ", ".LINHA" } })
+    return { cancelled, callbacks[2][2], result }
+  ]])
+  eq(found, {
+    1,
+    8,
+    {
+      {
+        { line = 1, col = 2, end_col = 7 },
+        { line = 2, col = 0, end_col = 6 },
+      },
+      3,
+    },
+  })
+end
+
 local function mock_poppler()
   executable(
     vim.fs.dirname(file) .. "/pdftoppm",
@@ -232,6 +272,50 @@ end
 
 local graphical = MiniTest.new_set({ hooks = { pre_case = mock_graphics } })
 T["graphics"] = graphical
+
+local function wait_search_mark(first_kind, second_kind)
+  wait_drawings(function()
+    return child.lua_get(
+      [[
+      (function(first, second)
+        for _, control in pairs(_G.paint_controls) do
+          local marks = control.marks and control.marks()
+          if marks and #marks == 2 and marks[1].kind == first
+            and marks[2].kind == second and marks[1].left < marks[1].right then
+            return true
+          end
+        end
+        return false
+      end)(...)
+    ]],
+      { first_kind, second_kind }
+    )
+  end)
+end
+
+graphical["search highlights follow zoom and repeated navigation"] = function()
+  child.lua([[
+    require("iara.features.pdf.graphics").virtual_scroll =
+      function() return true end
+    vim.ui.input = function(_, cb) cb("line") end
+  ]])
+  open()
+  wait_drawings(function(items)
+    return #items == 1
+  end)
+  child.type_keys("/")
+  wait_search_mark("match", "search")
+  child.type_keys("n")
+  wait_search_mark("search", "match")
+  local width = drawings()[1].rect.width
+  child.type_keys("++")
+  wait_drawings(function(items)
+    return #items > 0 and items[1].rect.width > width
+  end)
+  wait_search_mark("search", "match")
+  child.type_keys("N")
+  wait_search_mark("match", "search")
+end
 
 graphical["reloading a hidden PDF preserves the reading position"] = function()
   open()
@@ -376,15 +460,43 @@ graphical["a visible page supersedes a running Poppler batch"] = function()
     true
   )
   eq(vim.fn.readfile(renders), { "1 1", "2 3" })
-  child.type_keys("]p")
+  child.type_keys("G")
   wait_drawings(function(items)
     for _, item in ipairs(items) do
-      if vim.fs.basename(item.path):match("^page%-2%-") then
+      if vim.fs.basename(item.path):match("^page%-3%-") then
         return true
       end
     end
   end)
-  eq(vim.fn.readfile(renders)[3], "2 2")
+  eq(vim.fn.readfile(renders)[3], "3 3")
+end
+
+graphical["the visible page renders while a batch cancels"] = function()
+  child.lua([[
+      local source = require("iara.features.pdf.source")
+      source.batch = function(_, _, _, _, _, _, done)
+        _G.finish_batch = function() done({}) end
+        return { cancel = function() _G.batch_cancelled = true end }
+      end
+    ]])
+  open()
+  eq(
+    vim.wait(3000, function()
+      return child.lua_get("_G.finish_batch ~= nil")
+    end, 20),
+    true
+  )
+  child.type_keys("G")
+  wait_drawings(function(items)
+    for _, item in ipairs(items) do
+      if vim.fs.basename(item.path):match("^page%-3%-") then
+        return true
+      end
+    end
+  end)
+  eq(child.lua_get("_G.batch_cancelled"), true)
+  child.lua("_G.finish_batch()")
+  eq(child.lua_get("vim.w.iara_pdf_page"), " 3/3 ")
 end
 
 graphical["Foot uses the next page before the batch finishes"] = function()
@@ -417,7 +529,37 @@ graphical["Foot uses the next page before the batch finishes"] = function()
   helpers.write_file(dir .. "/release-3", "ready")
 end
 
-graphical["scrolling batches pages when the next one is ready"] = function()
+graphical["a pending page does not stop scrolling the ready page"] = function()
+  child.lua([[
+    vim.env.IARA_TEST_PDF_STREAM_BATCH = "yes"
+    require("iara.features.pdf.graphics").virtual_scroll = function()
+      return true
+    end
+  ]])
+  open()
+  wait_drawings(function(items)
+    return #items == 1
+  end)
+  child.type_keys("5j")
+  wait_drawings(function(items)
+    return #items == 1
+      and child.lua_get([[
+      (function()
+        local _, topline = next(_G.preview_tops)
+        return topline and topline()
+      end)()
+    ]])
+        == 6
+  end)
+  local dir = vim.fs.dirname(file)
+  helpers.write_file(dir .. "/release-2", "ready")
+  helpers.write_file(dir .. "/release-3", "ready")
+  wait_drawings(function(items)
+    return #items == 2
+  end)
+end
+
+graphical["scrolling preloads pages before reaching them"] = function()
   child.lua([[
     vim.env.IARA_TEST_PDF_PAGES = "8"
     require("iara.features.pdf.graphics").virtual_scroll = function()
@@ -435,11 +577,7 @@ graphical["scrolling batches pages when the next one is ready"] = function()
     end, 10),
     true
   )
-  child.lua([[
-    local rows = vim.api.nvim_win_get_height(0) - 1
-    vim.api.nvim_input("5j")
-    vim.defer_fn(function() vim.api.nvim_input(rows .. "j") end, 45)
-  ]])
+  child.type_keys("5j")
   local renders = vim.fs.dirname(file) .. "/renders.log"
   eq(
     vim.wait(3000, function()
@@ -447,7 +585,7 @@ graphical["scrolling batches pages when the next one is ready"] = function()
     end, 10),
     true
   )
-  eq(vim.list_slice(vim.fn.readfile(renders), 1, 3), { "1 1", "2 4", "5 6" })
+  eq(vim.list_slice(vim.fn.readfile(renders), 1, 3), { "1 1", "2 4", "5 5" })
 end
 
 graphical["scrolls across pages and reuses rasters"] = function()
@@ -723,23 +861,23 @@ graphical["quick pairs keep PDF scrolling fast until a pause"] = function()
     vim.defer_fn(function() vim.api.nvim_input("j") end, 350)
   ]])
   wait_drawings(function()
-    return child.fn.line("w0") == 7
+    return child.fn.line("w0") == 9
   end)
   child.type_keys("j")
-  eq(child.fn.line("w0"), 11)
+  eq(child.fn.line("w0"), 15)
   child.lua([[
     vim.defer_fn(function() vim.api.nvim_input("j") end, 350)
   ]])
   wait_drawings(function()
-    return child.fn.line("w0") == 12
+    return child.fn.line("w0") == 16
   end)
   child.type_keys("kk")
-  eq(child.fn.line("w0"), 10)
+  eq(child.fn.line("w0"), 14)
   child.lua([[
     vim.defer_fn(function() vim.api.nvim_input("k") end, 350)
   ]])
   wait_drawings(function()
-    return child.fn.line("w0") == 6
+    return child.fn.line("w0") == 8
   end)
   child.type_keys("k")
   eq(child.fn.line("w0"), 2)
@@ -758,12 +896,12 @@ graphical["a slower double tap can still start fast PDF scrolling"] = function()
     vim.defer_fn(function() vim.api.nvim_input("j") end, 420)
   ]])
   wait_drawings(function()
-    return child.fn.line("w0") == 7
+    return child.fn.line("w0") == 9
   end)
   child.type_keys("2J")
-  eq(child.fn.line("w0"), 15)
+  eq(child.fn.line("w0"), 21)
   child.type_keys("K")
-  eq(child.fn.line("w0"), 11)
+  eq(child.fn.line("w0"), 15)
 end
 
 graphical["holding a PDF scroll key keeps the normal repeat step"] = function()
@@ -1052,12 +1190,16 @@ graphical["monochrome toggles in one PDF split at a time"] = function()
   eq(child.lua_get("pdf_control().monochrome()"), vim.NIL)
 end
 
-T["Kitty changes the placements around an overlapping window"] = function()
+local function kitty_png()
   local png = helpers.temp_dir() .. "/page.png"
   helpers.write_file(
     png,
     ("\0"):rep(12) .. "IHDR" .. string.char(0, 0, 0, 120, 0, 0, 0, 120)
   )
+  return png
+end
+
+T["Kitty changes the placements around an overlapping window"] = function()
   local result = child.lua(
     [[
     local png = ...
@@ -1084,9 +1226,49 @@ T["Kitty changes the placements around an overlapping window"] = function()
     return { first, partial, restored, clipped:find("a=t,", 1, true) == nil,
       final:find("a=d,d=i", 1, true) ~= nil }
   ]],
-    { png }
+    { kitty_png() }
   )
   eq(result, { 1, 4, 1, true, true })
+end
+
+T["Kitty reuses uploads and recovers after eviction"] = function()
+  local result = child.lua(
+    [[
+      local api, png = vim.api, ...
+      local frames = {}
+      api.nvim_ui_send = function(bytes) frames[#frames + 1] = bytes end
+      local kitty = require("iara.features.pdf.kitty")
+      local win, buf = api.nvim_get_current_win(), api.nvim_get_current_buf()
+      local rect = { x = 1, y = 0, width = 20, height = 9, preview = true }
+      local function frame()
+        assert(vim.wait(2000, function() return #frames > 0 end))
+        return table.remove(frames, 1)
+      end
+      local first = kitty.picture(png, win, buf, rect)
+      local sent = frame()
+      local upload = "a=t,f=100,q=2,i="
+      local image = assert(sent:match(upload .. "(%d+)"))
+      first:clear()
+      local second = kitty.picture(png, win, buf, rect)
+      local reused = frame()
+      local placement = assert(reused:match("a=p,[^;]+,i=" .. image ..
+        ",p=(%d+)"))
+      local reply = "\27_Gi=" .. image .. ",p=" .. placement
+      api.nvim_exec_autocmds("TermResponse", { data = {
+        sequence = reply .. ";ENOENT: absent",
+      } })
+      local recovered = frame()
+      second:clear()
+      return {
+        reused:find(upload, 1, true) == nil,
+        reused:find("a=d,d=i", 1, true) ~= nil,
+        recovered:find(upload .. image, 1, true) ~= nil,
+        recovered:match("a=p,[^;]+,i=" .. image .. ",p=(%d+)") == placement,
+      }
+    ]],
+    { kitty_png() }
+  )
+  eq(result, { true, true, true, true })
 end
 
 T["selection reloads its visible marks after a cache eviction"] = function()
@@ -1613,10 +1795,8 @@ T["Sixel encodes grayscale and reuses color detection"] = function()
   eq(child.lua_get("_G.second_crop.colors == _G.color.colors"), true)
 end
 
-local function mock_scroll_compositor(cell_height)
-  child.lua(
-    [[
-    local cell_height = ...
+local SCROLL_COMPOSITOR = [[
+    local cell_height, highlight = ...
     local api = vim.api
     local raster = { width = 40, height = 720, palette = "#0;2;100;100;100",
       bands = vim.split(("#0!40~ "):rep(120), " ", { trimempty = true }) }
@@ -1645,13 +1825,19 @@ local function mock_scroll_compositor(cell_height)
     vim.wo[win].relativenumber = false
     vim.wo[win].signcolumn = "no"
     vim.wo[win].foldcolumn = "0"
+    local marks = {
+      { left = 0.1, right = 0.8, top = 0.75, bottom = 0.81, kind = "match" },
+    }
     sixel.picture("fake", win, api.nvim_get_current_buf(), {
       x = 1, y = 0, width = 4, height = 40,
       topline = function() return top end,
+      selection = highlight and function() return marks end or nil,
+      selection_slot = { width = 4, height = 40 },
     })
-  ]],
-    { cell_height or 18 }
-  )
+]]
+
+local function mock_scroll_compositor(cell_height, highlight)
+  child.lua(SCROLL_COMPOSITOR, { cell_height or 18, highlight or false })
 end
 
 local function sent(fragment)
@@ -1671,6 +1857,14 @@ T["Sixel sends only the edge when the old rows match"] = function()
   child.lua("_G.shift_pdf(-2)")
   eq(sent("\27[2T\27[r"), true)
   eq(sent('q"1;1;40;36'), true)
+end
+
+T["Sixel paints search marks in newly exposed rows"] = function()
+  mock_scroll_compositor(18, true)
+  child.lua("_G.shift_pdf(10)")
+  eq(sent("\27[10S\27[r"), true)
+  -- The entering portion of the result has the active match palette.
+  eq(sent("#0;2;100;85;73"), true)
 end
 
 T["Sixel reuses pixels on repeated one-row scrolls at 31 px"] = function()

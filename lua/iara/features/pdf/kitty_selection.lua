@@ -7,6 +7,10 @@ local M = {}
 local active, requested = {}, {}
 local blue = string.char(70, 150, 255, 82)
 local cursor = string.char(18, 90, 220, 255)
+local colors = {
+  search = string.char(250, 199, 57, 100),
+  match = string.char(255, 130, 38, 145),
+}
 local loaded, zlib = pcall(ffi.load, "libz.so.1")
 
 ffi.cdef([[
@@ -59,7 +63,8 @@ local function pixels(rect, boxes)
   local count = rect.width * rect.height * 4
   local raw = ffi.new("unsigned char[?]", count)
   for _, box in ipairs(boxes) do
-    local row = (box.caret and cursor or blue):rep(box.right - box.left)
+    local fill = box.caret and cursor or colors[box.kind] or blue
+    local row = fill:rep(box.right - box.left)
     for y = box.top, box.bottom - 1 do
       local offset = (y - rect.y) * rect.width + box.left - rect.x
       ffi.copy(raw + offset * 4, row, #row)
@@ -128,6 +133,7 @@ local function exposed(win, origin, cell, boxes, layers)
         top = rect.row,
         bottom = rect.row + rect.rows,
         caret = box.caret,
+        kind = box.kind,
       }
     end
   end

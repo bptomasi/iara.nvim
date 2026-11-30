@@ -72,6 +72,7 @@ local function same_row(old, new, row, delta)
   local source = pixel_row(old, row + delta)
   local target = pixel_row(new, row)
   return same_raster(old, new)
+    and old.marks == new.marks
     and source == target
     and math.min(old.cell, pixel_limit(old) - source)
       == math.min(new.cell, pixel_limit(new) - target)
@@ -113,6 +114,36 @@ local function aligned_edge(slice, start, finish, skip, height)
   return start, skip, height
 end
 
+local function edge_marks(slice, skip, height, position)
+  if not slice.marks then
+    return ""
+  end
+  local rect = slice.mark_rect
+  local cell = { cell_width = slice.cell_width, cell_height = slice.cell }
+  local project = require("iara.features.pdf.selection_geometry")
+  local boxes = project.boxes(
+    slice.marks,
+    rect.selection_slot,
+    cell,
+    rect.selection_crop,
+    skip,
+    height
+  )
+  if #boxes == 0 then
+    return ""
+  end
+  local raster = slice.frame.raster
+  local frame = data.fragment(slice.frame, skip, height, 0, raster.width)
+  if not frame then
+    return nil
+  end
+  -- The strip shares the unchanged palette and full width of its page.
+  frame.raster = raster
+  local packets =
+    require("iara.features.pdf.sixel_selection").pack(frame, boxes)
+  return position .. table.concat(packets, position)
+end
+
 local function edge(slice, first, last)
   local bottom = slice.row + slice.rows - 1
   local start, finish = math.max(slice.row, first), math.min(bottom, last)
@@ -125,7 +156,11 @@ local function edge(slice, first, last)
   start, skip, height = aligned_edge(slice, start, finish, skip, height)
   local graphic = data.pack_rows(slice.frame, skip, height)
   if graphic then
-    return ("\27[%d;%dH"):format(start, slice.col) .. graphic
+    local position = ("\27[%d;%dH"):format(start, slice.col)
+    local marks = edge_marks(slice, skip, height, position)
+    if marks then
+      return position .. graphic .. marks
+    end
   end
 end
 

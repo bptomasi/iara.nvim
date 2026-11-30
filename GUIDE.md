@@ -673,14 +673,27 @@ Open a local PDF with `:IaraPDF path/to/file.pdf`, `:edit`, or by selecting
 it in Oil or the file picker. Graphical pages are centered in their split.
 Scroll continuously with the mouse wheel, `j`, `k`, `Ctrl-d`, or `Ctrl-u`.
 In the graphical viewer, tap `jj` or `kk` quickly and hold the second
-press to scroll four lines per repeat once the repeats start. Holding
+press to scroll six lines per repeat once the repeats start. Holding
 one key from the first press uses one line per repeat. The faster speed
-resets after a pause or direction change. Use `J` or `K` to scroll four
+resets after a pause or direction change. Use `J` or `K` to scroll six
 lines per press or repeat directly.
 Use `]p` and `[p` to jump by page, `gg` and `G` to jump to either end,
 and `q` to close the viewer. Type `:42<Enter>` or `42G` to jump straight
 to page 42, or press `gp` to open the page prompt.
 The page counter stays in the statusline.
+
+Open the PDF's table of contents with `gO` or `:IaraPDFContents`. The
+panel is centered and uses the same dimensions as the Find files results.
+Use `i` to filter sections by name, `h` and `l` to collapse and expand
+them, `Enter` to jump and `q` to close. The panel uses the document's
+embedded bookmarks.
+
+Press `/` to search forward or `?` to search backward through the PDF.
+Use `n` to continue in the same direction and `N` to reverse it.
+`Esc` hides search highlights. Searches match literal text, respect
+`ignorecase`, `smartcase`, and `wrapscan`, and can match a phrase
+across line breaks within a page. Scanned pages need a text layer.
+
 Use `+` and `-` to zoom and `0` to restore the original fit. Zoom
 keeps the same reading position. On Foot, each split has its own zoom
 level up to 600%, and the page is clipped to that split's bounds.
@@ -712,7 +725,8 @@ palette across bands, and can fall back to `img2sixel` or ImageMagick.
 Kitty and Ghostty use the Kitty graphics protocol. The viewer
 renders visible pages and preloads adjacent ones. With text-only
 viewing, the picker uses `pdftotext` and `j` and `k` move by page in the
-viewer. Poppler's commands are in `poppler-utils` on Debian and Ubuntu.
+viewer. The table of contents uses `pdftohtml`. Poppler's commands are
+in `poppler-utils` on Debian and Ubuntu.
 
 Set `features = { pdf = false }` in your personal configuration and
 restart Iara to disable the PDF command, automatic opening, and preview.
