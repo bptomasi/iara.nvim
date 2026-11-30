@@ -510,7 +510,10 @@ When Codex is unavailable, the default tries Claude Code.
 Use `Space ac` to choose Claude explicitly.
 
 Inside the popup, `Enter` asks, `Ctrl-j` adds a line and `Ctrl-c`
-cancels an answer in progress. `Esc` closes the popup from either pane.
+cancels an answer in progress. `Ctrl-g` opens the action menu for
+code or PDF text. Pick a suggested question to edit it before sending,
+reuse the last question, copy the answer or conversation, or switch
+between Codex and Claude. `Esc` closes the popup from either pane.
 Drag the top border with the left mouse button to move both panes
 together. `Tab` switches between the panes, `i` edits the question,
 `y` copies the answer, `o` shows the whole excerpt and `q` also closes

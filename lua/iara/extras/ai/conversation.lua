@@ -27,6 +27,7 @@ local INSTRUCTIONS = table.concat({
 
 ---@class IaraAiTurn
 ---@field question string
+---@field backend "claude"|"codex"
 ---@field answer string Text received so far.
 ---@field status "running"|"done"|"failed"|"cancelled"
 ---@field error string? Failure message.
@@ -228,7 +229,12 @@ function M.ask(conversation, question, handlers)
   if err then
     return nil, err
   end
-  local turn = { question = question, answer = "", status = "running" }
+  local turn = {
+    question = question,
+    answer = "",
+    status = "running",
+    backend = conversation.backend,
+  }
   table.insert(conversation.turns, turn)
   local stderr = {}
   local argv = backend.argv(conversation.backend, conversation.command)

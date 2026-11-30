@@ -27,7 +27,7 @@ local HINTS = {
   { "⏎", "ask" },
   { "^j", "newline" },
   { "^c", "cancel" },
-  { "y", "copy" },
+  { "^g", "actions" },
   { "Esc", "close" },
 }
 
@@ -38,6 +38,7 @@ local STATES = {
 }
 
 local ns = api.nvim_create_namespace("IaraAsk")
+local input_ns = api.nvim_create_namespace("IaraAskInput")
 
 ---@class IaraAiPopup
 ---@field conversation IaraAiConversation
@@ -45,6 +46,7 @@ local ns = api.nvim_create_namespace("IaraAsk")
 ---@field location string File and line range.
 ---@field excerpt string[] Excerpt lines.
 ---@field filetype string
+---@field source "pdf"|nil
 ---@field notices table[] Messages shown after the turns.
 ---@field expanded boolean Whole excerpt shown.
 ---@field buf integer Conversation buffer.
@@ -65,22 +67,35 @@ local function add(lines, marks, text, group)
   end
 end
 
-local function excerpt_lines(popup, lines)
+local function excerpt_lines(popup, lines, marks)
   local shown = popup.excerpt
   local hidden = 0
   if not popup.expanded and #shown > M.EXCERPT_LINES + 2 then
     hidden = #shown - M.EXCERPT_LINES
     shown = vim.list_slice(shown, 1, M.EXCERPT_LINES)
   end
-  local fence = popup.filetype:match("^[%w_+-]+$") or ""
-  table.insert(lines, "```" .. fence)
-  vim.list_extend(lines, shown)
-  table.insert(lines, "```")
-  return hidden
+  local label = popup.source == "pdf" and "Selected PDF text" or "Selection"
+  add(lines, marks, "▎ " .. label, "IaraAskSection")
+  if popup.source == "pdf" then
+    for _, line in ipairs(shown) do
+      add(lines, marks, line, "IaraAskExcerpt")
+    end
+  else
+    local fence = popup.filetype:match("^[%w_+-]+$") or ""
+    lines[#lines + 1] = "```" .. fence
+    vim.list_extend(lines, shown)
+    lines[#lines + 1] = "```"
+  end
+  if hidden > 0 then
+    local note = ("⋯ %d more lines  ·  o to expand"):format(hidden)
+    add(lines, marks, note, "IaraAskMeta")
+  end
 end
 
 local function turn_lines(turn, lines, marks)
   add(lines, marks, "")
+  local label = turn.backend == "claude" and "Claude" or "Codex"
+  add(lines, marks, "▎ " .. label, "IaraAskSection")
   add(lines, marks, "❯ " .. turn.question, "IaraAskQuestion")
   add(lines, marks, "")
   if turn.answer ~= "" then
@@ -98,18 +113,11 @@ local function turn_lines(turn, lines, marks)
   end
 end
 
-local function draw_marks(popup, marks, hidden)
+local function draw_marks(popup, marks)
   api.nvim_buf_clear_namespace(popup.buf, ns, 0, -1)
   for _, mark in ipairs(marks) do
     api.nvim_buf_set_extmark(popup.buf, ns, mark[1], 0, {
       line_hl_group = mark[2],
-    })
-  end
-  if hidden > 0 then
-    local unit = hidden == 1 and "line" or "lines"
-    local note = ("⋯ %d more %s  o shows all"):format(hidden, unit)
-    api.nvim_buf_set_extmark(popup.buf, ns, M.EXCERPT_LINES + 1, 0, {
-      virt_lines = { { { note, "IaraAskMeta" } } },
     })
   end
 end
@@ -136,7 +144,7 @@ function M.render(popup)
     return
   end
   local lines, marks = {}, {}
-  local hidden = excerpt_lines(popup, lines)
+  excerpt_lines(popup, lines, marks)
   for _, turn in ipairs(popup.conversation.turns) do
     turn_lines(turn, lines, marks)
   end
@@ -145,7 +153,7 @@ function M.render(popup)
     add(lines, marks, notice[1], notice[2])
   end
   set_lines(popup, 0, lines)
-  draw_marks(popup, marks, hidden)
+  draw_marks(popup, marks)
   follow(popup)
 end
 
@@ -178,9 +186,9 @@ end
 ---Positions and sizes of both windows, centered on the editor.
 local function geometry()
   local columns, rows = vim.o.columns, vim.o.lines
-  local width = even(math.min(math.max(math.floor(columns * 0.6), 60), 100))
+  local width = even(math.min(math.max(math.floor(columns * 0.6), 62), 94))
   width = math.min(width, columns - 4)
-  local total = even(math.min(math.max(math.floor(rows * 0.7), 16), rows - 4))
+  local total = math.min(math.max(math.floor(rows * 0.54), 16), 30, rows - 4)
   local top_height = math.max(total - M.INPUT_HEIGHT - 3, 3)
   local row = math.max(math.floor((rows - total) / 2) - 1, 0)
   local col = math.floor((columns - width - 2) / 2)
@@ -195,7 +203,14 @@ end
 local function title_chunks(popup, width)
   -- The popup holds focus while it is open: the accent title.
   local chunks = float.title("Ask " .. popup.title, true, width)
-  table.insert(chunks, { " " .. popup.location .. " ", "IaraAskMeta" })
+  local budget = width - api.nvim_strwidth("Ask " .. popup.title) - 6
+  if popup.state then
+    budget = budget - 14
+  end
+  local location = float.truncate(popup.location, budget)
+  if location ~= "" then
+    table.insert(chunks, { " " .. location .. " ", "IaraAskMeta" })
+  end
   local state = STATES[popup.state or ""]
   if not state then
     return chunks
@@ -257,12 +272,38 @@ local function window_options(popup)
   local wo = vim.wo[popup.win]
   wo.wrap, wo.linebreak = true, true
   wo.statuscolumn = " "
+  wo.conceallevel, wo.concealcursor = 2, "nc"
   wo.cursorline = false
   local input = vim.wo[popup.input_win]
   input.wrap = true
   -- The prompt glyph on the first line only; one cell of padding.
   input.statuscolumn = "%#IaraAskPrompt# %{v:lnum == 1 && v:virtnum == 0"
     .. " ? '❯' : ' '} %*"
+end
+
+local function draft(popup)
+  local lines = api.nvim_buf_get_lines(popup.input_buf, 0, -1, false)
+  return vim.trim(table.concat(lines, "\n"))
+end
+
+local function hint(popup)
+  local buf = popup.input_buf
+  api.nvim_buf_clear_namespace(buf, input_ns, 0, -1)
+  if draft(popup) == "" then
+    api.nvim_buf_set_extmark(buf, input_ns, 0, 0, {
+      virt_text = { { "Ask about this selection…", "IaraAskMeta" } },
+    })
+  end
+end
+
+local function watch_draft(popup)
+  hint(popup)
+  api.nvim_create_autocmd({ "TextChanged", "TextChangedI" }, {
+    buffer = popup.input_buf,
+    callback = function()
+      hint(popup)
+    end,
+  })
 end
 
 local function markdown(buf)
@@ -345,8 +386,7 @@ end
 ---Send the question typed in the input window.
 ---@param popup IaraAiPopup
 function M.submit(popup)
-  local lines = api.nvim_buf_get_lines(popup.input_buf, 0, -1, false)
-  local question = vim.trim(table.concat(lines, "\n"))
+  local question = draft(popup)
   if popup.unavailable then
     notice(popup, "✗ " .. popup.unavailable, "IaraAskError")
     return
@@ -365,6 +405,7 @@ function M.submit(popup)
   end
   popup.notices = {}
   api.nvim_buf_set_lines(popup.input_buf, 0, -1, false, {})
+  hint(popup)
   M.render(popup)
   M.set_state(popup, "running")
 end
@@ -382,20 +423,90 @@ function M.answer(popup)
   return nil
 end
 
+local function copy_text(text, label)
+  local register = vim.fn.has("clipboard") == 1 and "+" or '"'
+  vim.fn.setreg(register, text, "v")
+  vim.notify(("Iara: %s copied to the %s register"):format(label, register))
+end
+
 local function copy(popup)
   local answer = M.answer(popup)
   if not answer then
     vim.notify("Iara: no answer to copy yet", vim.log.levels.WARN)
     return
   end
-  local register = vim.fn.has("clipboard") == 1 and "+" or '"'
-  vim.fn.setreg(register, answer, "v")
-  vim.notify(("Iara: answer copied to the %s register"):format(register))
+  copy_text(answer, "answer")
+end
+
+local function copy_transcript(popup)
+  local parts = { "# Ask AI", popup.conversation.payload }
+  for _, turn in ipairs(popup.conversation.turns) do
+    parts[#parts + 1] = "## Question\n\n" .. turn.question
+    local label = turn.backend == "claude" and "Claude" or "Codex"
+    if turn.answer ~= "" then
+      parts[#parts + 1] = "### " .. label .. "\n\n" .. turn.answer
+    end
+  end
+  copy_text(table.concat(parts, "\n\n"), "conversation")
 end
 
 local function focus_input(popup)
   api.nvim_set_current_win(popup.input_win)
   vim.cmd.startinsert({ bang = true })
+end
+
+local function edit_draft(popup, text)
+  if draft(popup) ~= "" then
+    return vim.notify(
+      "Iara: the question already has a draft.",
+      vim.log.levels.INFO
+    )
+  end
+  api.nvim_buf_set_lines(popup.input_buf, 0, -1, false, vim.split(text, "\n"))
+  hint(popup)
+  focus_input(popup)
+end
+
+local function recall(popup)
+  local turns = popup.conversation.turns
+  edit_draft(popup, turns[#turns].question)
+end
+
+local function toggle_excerpt(popup)
+  popup.expanded = not popup.expanded
+  M.render(popup)
+end
+
+local function switch_backend(popup, requested)
+  if conversation.busy(popup.conversation) then
+    return vim.notify(
+      "Iara: wait for the current answer or cancel it.",
+      vim.log.levels.INFO
+    )
+  end
+  local name, command, err = popup.resolve_backend(requested)
+  if err then
+    return vim.notify("Iara: " .. err, vim.log.levels.WARN)
+  end
+  popup.conversation.backend, popup.conversation.command = name, command
+  popup.title = require("iara.extras.ai.backend").BACKENDS[name].title
+  popup.unavailable = nil
+  popup.notices = {}
+  M.set_state(popup, nil)
+  M.render(popup)
+  focus_input(popup)
+end
+
+local function actions(popup)
+  require("iara.extras.ai.actions").open(popup, {
+    edit = edit_draft,
+    recall = recall,
+    answer = M.answer,
+    copy = copy,
+    transcript = copy_transcript,
+    excerpt = toggle_excerpt,
+    backend = switch_backend,
+  })
 end
 
 local function toggle_window(popup)
@@ -433,6 +544,7 @@ local function shared_keys(popup, buf)
   map(buf, { "n", "i", "x" }, "<Esc>", bind(dismiss), "Close the Ask AI popup")
   map(buf, "n", "y", bind(copy), "Copy the answer")
   map(buf, { "n", "i" }, "<C-c>", bind(cancel_or_leave), "Cancel the answer")
+  map(buf, { "n", "i" }, "<C-g>", bind(actions), "Show Ask AI actions")
   map(buf, { "n", "i" }, "<Tab>", bind(toggle_window), "Switch popup window")
 end
 
@@ -451,8 +563,7 @@ local function set_keys(popup)
     focus_input(popup)
   end, "Edit the question")
   map(buf, "n", "o", function()
-    popup.expanded = not popup.expanded
-    M.render(popup)
+    toggle_excerpt(popup)
   end, "Show or collapse the excerpt")
 end
 
@@ -489,6 +600,7 @@ function M.open(fields)
   markdown(popup.buf)
   open_windows(popup)
   window_options(popup)
+  watch_draft(popup)
   set_keys(popup)
   require("iara.extras.ai.drag").setup(popup)
   close_with_windows(popup)

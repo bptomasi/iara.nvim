@@ -7,6 +7,8 @@ return {
   -- A running request: the spinner chip is water in motion (tide).
   IaraAskSpinner = { fg = "@tide", bg = "@mantle", bold = true },
   IaraAskError = { fg = "@error", bg = "@mantle" },
+  IaraAskSection = { fg = "@tide", bold = true },
+  IaraAskExcerpt = { fg = "@fg_strong", bg = "@cursorline" },
   IaraAskQuestion = { fg = "@accent", bold = true },
   IaraAskPrompt = { fg = "@accent", bg = "@mantle", bold = true },
 }

@@ -285,6 +285,8 @@ for name, target in pairs({
   IaraAskMeta = "Comment",
   IaraAskSpinner = "DiagnosticInfo",
   IaraAskError = "DiagnosticError",
+  IaraAskSection = "Title",
+  IaraAskExcerpt = "NormalFloat",
   IaraAskQuestion = "Special",
   IaraAskPrompt = "Special",
   IaraMarkdownCodeLanguage = "Comment",

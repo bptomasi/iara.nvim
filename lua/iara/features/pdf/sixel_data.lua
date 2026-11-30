@@ -1,5 +1,6 @@
 --- Pack cached Sixel bands for the visible viewport.
 local ffi = require("ffi")
+local spans = require("iara.features.pdf.sixel_spans")
 local M = {}
 local masks = {}
 local scratch_size = 64 * 1024
@@ -69,7 +70,7 @@ local function finish_packet(parts)
 end
 
 function M.pack(frame, first, last)
-  local pixels = (last - first + 1) * 6
+  local pixels = frame.height or (last - first + 1) * 6
   local offset = 1 - frame.first
   local parts = packet_parts(frame, pixels)
   parts[#parts + 1] = frame.bands[first + offset]
@@ -188,6 +189,33 @@ function M.pack_rows(frame, source, height)
     index = index + 1
   end
   return finish_packet(parts)
+end
+
+---Rebase a rectangular cutout to its own pixel origin for a masked paint.
+function M.fragment(frame, source, height, left, right)
+  local index, phase = math.floor(source / 6) + 1, source % 6
+  local bands = {}
+  local crop = left > 0 or right < frame.raster.width
+  for row = 0, height - 1, 6 do
+    local bytes = encode_rows(frame, index, phase, math.min(6, height - row))
+    if not bytes then
+      return
+    end
+    if crop then
+      local parts = {}
+      spans.clip(parts, bytes, { left = left, right = right }, 63, left)
+      bytes = table.concat(parts)
+    end
+    bands[#bands + 1] = bytes
+    index = index + 1
+  end
+  return {
+    raster = { width = right - left, palette = frame.raster.palette },
+    first = 1,
+    last = #bands,
+    height = height,
+    bands = bands,
+  }
 end
 
 return M

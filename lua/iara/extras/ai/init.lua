@@ -168,6 +168,8 @@ local function open_popup(context, excerpt, payload, requested)
     -- A linewise excerpt ends with a line break; show no empty line.
     excerpt = vim.split(excerpt.text:gsub("\n$", ""), "\n", { plain = true }),
     filetype = excerpt.filetype,
+    source = excerpt.source,
+    resolve_backend = choose_backend,
     unavailable = unavailable,
     on_close = function()
       if excerpt.id then
@@ -259,6 +261,7 @@ function M.ask_pdf(bufnr, filename, text, first, last)
     location = label,
     text = text,
     filetype = "text",
+    source = "pdf",
   }, payload)
 end
 

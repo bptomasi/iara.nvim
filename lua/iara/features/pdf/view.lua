@@ -960,7 +960,7 @@ local function hides_document(view, win, config)
     return false
   end
   -- Sixel tracks covered cells itself and keeps the rest of the frame.
-  return not (view.virtual and view.ask_windows and view.ask_windows[win])
+  return not (view.virtual and view.ask_windows and next(view.ask_windows))
 end
 
 local function visible_windows(view)

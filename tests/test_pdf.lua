@@ -1250,7 +1250,7 @@ local function mock_sixel_menu()
   child.lua([[
     local api = vim.api
     local raster = { width = 40, height = 18,
-      palette = "#0;2;100;100;100", bands = { "#0~", "#0~", "#0~" } }
+      palette = "#0;2;100;100;100", bands = { "#0!40~", "#0!40~", "#0!40~" } }
     package.loaded["iara.features.pdf.sixel_cache"] = {
       want = function() end, drop = function() end,
       hold = function() end, release = function() end,
@@ -1275,7 +1275,7 @@ local function mock_sixel_menu()
     _G.show_menu = function()
       local buf = api.nvim_create_buf(false, true)
       _G.menu = api.nvim_open_win(buf, false, { relative = "editor",
-        row = 0, col = 1, width = 8, height = 1, focusable = false,
+        row = 1, col = 1, width = 8, height = 1, focusable = false,
         noautocmd = true, style = "minimal" })
       _G.provider.on_win(nil, _G.menu)
       _G.provider.on_end()
@@ -1285,6 +1285,24 @@ local function mock_sixel_menu()
       _G.provider.on_end()
     end
   ]])
+end
+
+T["moving a float repaints the exposed width of a Sixel page"] = function()
+  mock_sixel_menu()
+  wait_frames(1)
+  child.lua("_G.show_menu()")
+  child.lua([[
+    vim.api.nvim_win_set_config(_G.menu, {
+      relative = "editor", row = 1, col = 3,
+    })
+    _G.provider.on_win(nil, _G.menu)
+    _G.provider.on_end()
+  ]])
+  wait_frames(2)
+  local bytes = child.lua_get("_G.last_frame")
+  eq(bytes:find('\27[2;2H\27P0;1;0q"1;1;20;18', 1, true) ~= nil, true)
+  eq(bytes:find("#0!20~", 1, true) ~= nil, true)
+  eq(bytes:find("!40~", 1, true), nil)
 end
 
 T["Sixel restores the PDF after a non-focusable menu closes"] = function()

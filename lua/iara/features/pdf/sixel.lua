@@ -3,6 +3,7 @@
 local cache = require("iara.features.pdf.sixel_cache")
 local data = require("iara.features.pdf.sixel_data")
 local geometry = require("iara.features.pdf.geometry")
+local overlay_paint = require("iara.features.pdf.sixel_overlay")
 local scroll = require("iara.features.pdf.sixel_scroll")
 local api = vim.api
 
@@ -446,20 +447,6 @@ local function survey_overlays()
   end
 end
 
-local function obscured(region)
-  local viewport = {
-    row = region.row,
-    col = region.col,
-    rows = region.height,
-    cols = region.width,
-  }
-  for _, overlay in ipairs(overlays) do
-    if geometry.overlaps(viewport, overlay) then
-      return true
-    end
-  end
-end
-
 local function update_region(out, win, region, before, repair)
   keep_previous_frame(region, before)
   local same = same_slices(before, region)
@@ -490,16 +477,55 @@ local function update_region(out, win, region, before, repair)
   return repair or (not same and region.preview)
 end
 
+local function paint_exposed(out, region)
+  local cell_width = size().cell_width
+  for _, slice in ipairs(region.slices) do
+    local parts = overlay_paint.fragments(
+      slice,
+      region.covered,
+      cell_width,
+      mark_boxes(slice)
+    )
+    for _, part in ipairs(parts) do
+      local position = move(part.rect.row, part.rect.col)
+      out[#out + 1] = position
+      out[#out + 1] = part.bytes
+      if part.marks and #part.marks > 0 then
+        local marks = require("iara.features.pdf.sixel_selection")
+        local tint, caret = marks.pack(part.frame, part.marks)
+        out[#out + 1] = position .. tint
+        out[#out + 1] = caret and (position .. caret) or nil
+      end
+    end
+  end
+end
+
+local function update_covered(out, region, before, damaged)
+  -- Foot may erase complete rows while moving a float. Restore every
+  -- exposed piece from cached bands, keeping Sixel out of the new frame.
+  if
+    not damaged
+    and before
+    and vim.deep_equal(before.covered, region.covered)
+    and same_slices(before, region)
+  then
+    region.slices = before.slices
+    return false
+  end
+  keep_previous_frame(region, before)
+  paint_exposed(out, region)
+  return true
+end
+
 local function collect_updates(regions, old, damaged)
   local out, flush = {}, false
   for win, region in pairs(regions) do
     local before = old[win]
-    if not region.preview and #overlays > 0 and obscured(region) then
-      -- Float redraws can erase Sixel cells without redrawing the PDF window.
-      -- Keep the old frame until painting cannot cover the float itself.
-      region = before or region
-      region.covered = true
-      regions[win] = region
+    if not region.preview and #overlays > 0 then
+      region.covered = overlay_paint.coverage(region, overlays)
+    end
+    if region.covered then
+      flush = update_covered(out, region, before, damaged[win]) or flush
     else
       local repair = damaged[win] or (before and before.covered)
       flush = update_region(out, win, region, before, repair) or flush

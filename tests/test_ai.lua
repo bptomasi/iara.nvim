@@ -594,7 +594,10 @@ T["draws one straight frame split by the question"] = function()
   eq(frame, { "┌", "├", "└" })
   local screen = table.concat(lines, "\n")
   match(screen, "┌─ Ask Codex  sample%.lua:2%-3 ")
-  match(screen, "⏎ ask · %^j newline · %^c cancel · y copy · Esc close")
+  match(
+    screen,
+    "⏎ ask · %^j newline · %^c cancel · %^g actions · Esc close"
+  )
   match(screen, "│ ❯ ")
 end
 
@@ -616,6 +619,71 @@ T["y copies the answer and o shows the whole excerpt"] = function()
     true
   )
   eq(run("return vim.fn.mode()"), "i")
+end
+
+local function choose_action(name)
+  run(
+    [[
+    local name = ...
+    vim.ui.select = function(items, opts, select)
+      assert(opts.prompt == "Ask AI actions")
+      for _, item in ipairs(items) do
+        if opts.format_item(item) == name then
+          return select(item)
+        end
+      end
+      error("missing action " .. name)
+    end
+  ]],
+    name
+  )
+  child.type_keys("<C-g>")
+end
+
+local function question()
+  return run([[
+    return table.concat(vim.api.nvim_buf_get_lines(
+      ai.current().input_buf, 0, -1, false), "\n")
+  ]])
+end
+
+T["code actions draft, switch providers, reuse and copy"] = function()
+  local log = start()
+  run("vim.env.FAKE_MODE = 'plain'")
+  child.type_keys("2GVj", " ai")
+  choose_action("Review for bugs")
+  match(question(), "Review this selection for bugs")
+  eq(read(log .. ".argv"), nil)
+  child.type_keys("<CR>")
+  eq(run("return wait_status(1, 'done')"), "done")
+  choose_action("Switch to Claude")
+  match(run("return title()"), "Ask Claude")
+  choose_action("Edit last question")
+  match(question(), "Review this selection for bugs")
+  child.type_keys("<CR>")
+  eq(run("return wait_status(2, 'done')"), "done")
+  eq(argv_of(log), CLAUDE_ARGS)
+  local transcript = run("return conversation_text()")
+  match(transcript, "▎ Codex")
+  match(transcript, "▎ Claude")
+  choose_action("Copy conversation")
+  local copied = run("return table.concat(_G.copied['+'], '\\n')")
+  match(copied, "### Codex\n\nplain answer")
+  match(copied, "### Claude\n\nplain answer")
+end
+
+T["PDF actions show prose and prepare a document question"] = function()
+  local log = start()
+  run([[ai.ask_pdf(vim.api.nvim_get_current_buf(), "sample.pdf",
+    "A passage from the document.", 2, 3)]])
+  local text = run("return conversation_text()")
+  match(text, "Selected PDF text\nA passage from the document%.")
+  eq(text:find("```", 1, true), nil)
+  choose_action("Summarize the passage")
+  eq(question(), "Summarize the main points of this passage.")
+  choose_action("Explain the passage")
+  eq(question(), "Summarize the main points of this passage.")
+  eq(read(log .. ".argv"), nil)
 end
 
 T["Ctrl-j adds a line to the question instead of sending it"] = function()

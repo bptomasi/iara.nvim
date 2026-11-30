@@ -1,6 +1,6 @@
 --- Tint the existing Sixel pixels under a selection. The overlay is
 --- transparent outside the requested boxes, including between lines.
-local bit = require("bit")
+local spans = require("iara.features.pdf.sixel_spans")
 local M = {}
 local palette_cache = setmetatable({}, { __mode = "k" })
 
@@ -21,65 +21,6 @@ local function tinted_palette(raster)
     palette_cache[raster] = cached
   end
   return cached
-end
-
-local function run(count, mask)
-  if count == 0 then
-    return ""
-  end
-  local char = string.char(63 + mask)
-  return count > 3 and ("!%d%s"):format(count, char) or char:rep(count)
-end
-
-local function put_span(out, state, count, bits, box, mask)
-  local left = math.max(state.x, box.left)
-  local right = math.min(state.x + count, box.right)
-  local affected = bit.band(bits, mask)
-  if left < right and affected ~= 0 then
-    if state.color ~= state.sent then
-      out[#out + 1] = state.color
-      state.sent = state.color
-    end
-    out[#out + 1] = run(left - state.drawn, 0)
-    out[#out + 1] = run(right - left, affected)
-    state.drawn = right
-  end
-  state.x = state.x + count
-end
-
-local function repeated(band, first)
-  local tail = band:find("%D", first)
-  if tail then
-    return tail, tonumber(band:sub(first, tail - 1)), band:byte(tail) - 63
-  end
-end
-
-local function clip_band(out, band, box, mask)
-  local state = { x = 0, drawn = 0, color = "#0" }
-  local index = 1
-  while index <= #band do
-    local byte = band:byte(index)
-    if byte == 36 then
-      if state.drawn > 0 then
-        out[#out + 1] = "$"
-      end
-      state.x, state.drawn = 0, 0
-    elseif byte == 35 then
-      local stop = band:find("%D", index + 1) or #band + 1
-      state.color = band:sub(index, stop - 1)
-      index = stop - 1
-    elseif byte == 33 then
-      local stop, count, bits = repeated(band, index + 1)
-      if not count then
-        return
-      end
-      put_span(out, state, count, bits, box, mask)
-      index = stop
-    elseif byte >= 63 then
-      put_span(out, state, 1, byte - 63, box, mask)
-    end
-    index = index + 1
-  end
 end
 
 local function prepare(boxes)
@@ -112,8 +53,8 @@ local function caret_packet(width, height, caret)
   local first = math.floor(caret.top / 6)
   out[#out + 1] = ("-"):rep(first)
   for index = first, math.floor((caret.bottom - 1) / 6) do
-    out[#out + 1] = run(caret.left, 0)
-      .. run(caret.right - caret.left, bits_in(caret, index))
+    out[#out + 1] = spans.run(caret.left, 0)
+      .. spans.run(caret.right - caret.left, bits_in(caret, index))
       .. "-"
   end
   out[#out] = out[#out]:sub(1, -2) .. "\27\\"
@@ -125,12 +66,12 @@ function M.pack(frame, boxes)
     return
   end
   local selected, caret = prepare(boxes)
-  local width, height = frame.raster.width, #frame.bands * 6
+  local width, height = frame.raster.width, frame.height or #frame.bands * 6
   local out = packet(width, height, tinted_palette(frame.raster))
   for band, data in ipairs(frame.bands) do
     local index = band - 1
     for _, box in ipairs(selected[index] or {}) do
-      clip_band(out, data, box, bits_in(box, index))
+      spans.clip(out, data, box, bits_in(box, index))
       out[#out + 1] = "$"
     end
     if band < #frame.bands then
