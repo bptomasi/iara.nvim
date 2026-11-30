@@ -246,6 +246,26 @@ T["load_disk replaces the buffer with the disk text"] = function()
   eq(conflict(bufnr), vim.NIL)
 end
 
+T["load_disk restores the buffer when reading fails"] = function()
+  local path = new_file("original\n")
+  local bufnr = open(path, "my edit")
+  helpers.write_file(path, "agent text\n")
+  check_until("IaraConflictDetected", bufnr)
+  child.lua(
+    [[
+    vim.api.nvim_create_autocmd("BufReadPre", {
+      buffer = ..., once = true,
+      callback = function() error("could not read the file") end,
+    })
+  ]],
+    { bufnr }
+  )
+  eq(call("resolve", bufnr, "load_disk")[2].code, "disk_unavailable")
+  eq(lines(bufnr), { "my edit" })
+  eq(child.bo.modified, true)
+  eq(conflict(bufnr).snapshot, "available")
+end
+
 T["an explicit write! resolves the conflict keeping the buffer"] = function()
   local path = new_file("original\n")
   local bufnr = open(path, "my edit")
@@ -427,6 +447,33 @@ end
 local function shown_count()
   -- Let a notice queued with the event reach vim.notify first.
   return child.lua("vim.wait(20); return #_G.shown")
+end
+
+T["same-size writes are retried before publishing a disk snapshot"] = function()
+  local path = new_file("original\n")
+  local bufnr = open(path, "my edit")
+  local initial = ("before" .. ("b"):rep(1017) .. "\n"):rep(128)
+  local replacement = ("after" .. ("a"):rep(1018) .. "\n"):rep(128)
+  helpers.write_file(path, initial)
+  child.lua(
+    [[
+    local path, replacement = ...
+    local original = vim.uv.fs_read
+    vim.uv.fs_read = function(fd, size, offset, cb)
+      return original(fd, size, offset, function(err, data)
+        vim.uv.fs_read = original
+        local file = assert(io.open(path, "r+b"))
+        assert(file:write(replacement))
+        file:close()
+        cb(err, data)
+      end)
+    end
+  ]],
+    { path, replacement }
+  )
+  check_until("IaraConflictDetected", bufnr)
+  eq(call("compare", bufnr), { true })
+  eq(child.fn.getline(1, 128), vim.split(vim.trim(replacement), "\n"))
 end
 
 T["growth during the read within the caps is read again"] = function()

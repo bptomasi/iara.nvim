@@ -259,9 +259,8 @@ local function fallback(query, entries)
   end)
 end
 
-function M.open(query)
-  local entries, err = history.list()
-  if not entries then
+local function show(query, entries, err)
+  if err then
     return warn(err)
   end
   if #entries == 0 then
@@ -269,9 +268,26 @@ function M.open(query)
   end
   local ok, snacks = pcall(require, "snacks")
   if ok and snacks.picker then
-    return open_picker(snacks, query or "", entries)
+    return open_picker(snacks, query, entries)
   end
-  fallback(query or "", entries)
+  fallback(query, entries)
+end
+
+local request = 0
+
+function M.open(query)
+  request = request + 1
+  local generation = request
+  local win, buf = api.nvim_get_current_win(), api.nvim_get_current_buf()
+  history.list_async(vim.schedule_wrap(function(entries, err)
+    if
+      generation == request
+      and win == api.nvim_get_current_win()
+      and buf == api.nvim_get_current_buf()
+    then
+      show(query or "", entries, err)
+    end
+  end))
 end
 
 return M

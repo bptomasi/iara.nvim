@@ -10,13 +10,17 @@ local M = {}
 local source = debug.getinfo(1, "S").source:gsub("^@", "")
 
 ---The distribution directory (holds init.lua and the release lock).
-local IARA_DIR = vim.fn.fnamemodify(source, ":p:h:h:h:h")
+local source_dir = vim.fn.fnamemodify(source, ":p:h:h:h:h")
+local IARA_DIR = vim.uv.fs_realpath(source_dir) or source_dir
+local running_release
+local release_lease
 
 ---lazy.nvim names its own lock entry after the repository.
 M.MANAGER = "lazy.nvim"
 
 ---File describing a complete release (written last when it is built).
 M.MANIFEST = "release.json"
+M.RELEASE_LEASE = ".iara-use.lock"
 
 local did_setup = false
 
@@ -59,6 +63,31 @@ function M.release_dir(which)
   return vim.uv.fs_realpath(M.layout()[which])
 end
 
+---Lease installed releases from startup until the editor exits.
+function M.pin_release()
+  local parent = vim.fs.dirname(IARA_DIR)
+  local store = vim.uv.fs_realpath(M.layout().releases)
+  if
+    release_lease
+    or vim.fs.basename(IARA_DIR) ~= "config"
+    or not store
+    or vim.fs.dirname(parent) ~= store
+  then
+    return
+  end
+  local lock = require("iara.core.file_lock")
+  local fd, err = lock.acquire(parent .. "/" .. M.RELEASE_LEASE, true)
+  if not fd then
+    error("could not reserve the selected Iara release: " .. err)
+  end
+  -- The fd can refer to a release retired just before we took the lock.
+  if not vim.uv.fs_stat(IARA_DIR) then
+    vim.uv.fs_close(fd)
+    error("the selected Iara release was retired during startup")
+  end
+  release_lease, running_release = fd, parent
+end
+
 ---Paths of the release stored in `dir`.
 ---@param dir string Release directory.
 ---@return IaraLazyPaths
@@ -80,7 +109,7 @@ end
 ---The release lock is always the running distribution's.
 ---@return IaraLazyPaths
 function M.paths()
-  local release = M.release_dir("current")
+  local release = running_release or M.release_dir("current")
   local paths
   if release then
     paths = M.release_paths(release)
@@ -366,9 +395,8 @@ function M.options(config, paths)
     rocks = { enabled = false },
     -- The plugin manager window has the frame of every Iara float.
     ui = { border = require("iara.core.ui").BORDER },
-    -- The runtimepath reset keeps stdpath("config") only; keep this
-    -- distribution reachable when started with `nvim -u`.
-    performance = { rtp = { paths = { paths.iara } } },
+    -- A reset would put the mutable stdpath("config") link back.
+    performance = { rtp = { reset = false, paths = { paths.iara } } },
   }
 end
 

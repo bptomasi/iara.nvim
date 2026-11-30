@@ -1,11 +1,14 @@
 --- Read-only PDF buffer with native window scrolling and a small raster cache.
 local source = require("iara.features.pdf.source")
+local Document = require("iara.features.pdf.document")
 local graphics = require("iara.features.pdf.graphics")
 local layout = require("iara.features.pdf.layout")
 local geometry = require("iara.features.pdf.geometry")
 local detail = require("iara.features.pdf.detail")
 local scrollbar = require("iara.features.pdf.scrollbar")
 local raster_cache = require("iara.features.pdf.raster_cache")
+local raster_queue = require("iara.features.pdf.raster_queue")
+local scroll_delay = raster_queue.scroll_delay
 local api = vim.api
 
 local M = {}
@@ -21,7 +24,7 @@ local tap_pause_ns = 130 * 1e6
 local tap_pause_margin_ns = 45 * 1e6
 local max_tap_pause_ns = 180 * 1e6
 local fast_scroll_rows = 4
-local pointer_views = {}
+local views, pointer_views = {}, {}
 local pointer_listener
 local drag
 local follow_selection
@@ -87,7 +90,7 @@ local function text_page(view)
   show_text(view, { "Loading page…" })
   view.job = source.text(view.path, page, function(lines, err)
     view.job = nil
-    if view.closed then
+    if view.closed or not view.document:check() then
       return
     end
     if page ~= view.page then
@@ -134,9 +137,17 @@ local function unmap_selection_keys(view)
   end
 end
 
+local function unmap_scroll_keys(view)
+  for _, lhs in ipairs(view.scroll_keys) do
+    pcall(vim.keymap.del, "n", lhs, { buffer = view.buf })
+  end
+  view.scroll_keys = {}
+end
+
 local function use_text(view, reason)
   clear_selections(view)
   unmap_selection_keys(view)
+  unmap_scroll_keys(view)
   clear_pictures(view)
   detail.close(view.detail, view.panes)
   local display = vim.fn.win_findbuf(view.buf)[1]
@@ -160,11 +171,7 @@ local function use_text(view, reason)
   vim.keymap.set("n", "k", function()
     go(view, view.page - vim.v.count1)
   end, { buffer = view.buf, desc = "Previous PDF page" })
-  if view.fast_scroll_keys then
-    vim.keymap.del("n", "J", { buffer = view.buf })
-    vim.keymap.del("n", "K", { buffer = view.buf })
-    view.fast_scroll_keys = nil
-  end
+  view.scroll_keys = { "j", "k" }
   text_page(view)
 end
 
@@ -244,7 +251,7 @@ end
 
 local function finish_page(view, page, request, path, err, bytes)
   view.job, view.loading = nil, nil
-  if view.closed then
+  if view.closed or not view.document:check() then
     return
   end
   if not view.graphical then
@@ -345,7 +352,12 @@ end
 
 local function batch_result(view, batch, pages)
   view.job, view.batch = nil, nil
-  if not view.closed and view.graphical and not batch.cancelled then
+  if
+    not view.closed
+    and view.graphical
+    and not batch.cancelled
+    and view.document:check()
+  then
     for page = batch.first, batch.last do
       if not publish_batch_page(view, batch, page, pages[page]) then
         view.prefetch_failed[page] = batch.size
@@ -374,7 +386,12 @@ local function start_batch(view, first, last, size)
     format = raster_format(view),
   }
   local function on_page(page, raster)
-    if not view.closed and view.graphical and not batch.cancelled then
+    if
+      not view.closed
+      and view.graphical
+      and not batch.cancelled
+      and view.document:check()
+    then
       if publish_batch_page(view, batch, page, raster) then
         enqueue(view)
       end
@@ -395,20 +412,6 @@ local function start_batch(view, first, last, size)
   )
 end
 
-local function first_idle_page(view, queue, visible_count)
-  for index = visible_count + 1, #queue do
-    local page = queue[index]
-    local size = adjacent_size(view, page)
-    if not view.rasters[page] and view.prefetch_failed[page] ~= size then
-      return page, size
-    end
-  end
-end
-
-local function scroll_delay(view)
-  return view.scrolled_at and 120 - (vim.uv.now() - view.scrolled_at) or 0
-end
-
 local function wait_for_prefetch(view, first)
   if scroll_delay(view) > 0 then
     return false
@@ -425,23 +428,13 @@ local function wait_for_prefetch(view, first)
 end
 
 local function prefetch(view, queue, wanted, visible_count)
-  local first, size = first_idle_page(view, queue, visible_count)
+  local first, size =
+    raster_queue.first_idle(view, queue, visible_count, adjacent_size)
   if not first or wait_for_prefetch(view, first) then
     return
   end
 
-  local last = first
-  for page = first + 1, first + 2 do
-    if
-      not wanted[page]
-      or view.rasters[page]
-      or adjacent_size(view, page) ~= size
-      or view.prefetch_failed[page] == size
-    then
-      break
-    end
-    last = page
-  end
+  local last = raster_queue.batch_end(view, wanted, first, size, adjacent_size)
   if last > first and first ~= 1 then
     return start_batch(view, first, last, size)
   end
@@ -456,15 +449,6 @@ local function prefetch(view, queue, wanted, visible_count)
     return
   end
   load_page(view, first, true)
-end
-
-local function urgent_raster(view, queue, visible_count)
-  for index = 1, visible_count do
-    local page = queue[index]
-    if not view.rasters[page] then
-      return page
-    end
-  end
 end
 
 local function settle_after_scroll(view)
@@ -482,26 +466,6 @@ local function settle_after_scroll(view)
     end, remaining)
   end
   return true
-end
-
-local function cancel_raster(view, wanted, urgent)
-  if view.batch then
-    local batch = view.batch
-    local working = view.virtual and batch.next or nil
-    local obsolete = batch.next <= batch.last and not wanted[batch.next]
-    -- A streamed batch already working on the visible page can deliver it
-    -- directly. A jump to a later page still takes priority over the batch.
-    if (urgent and urgent ~= working) or view.zoom_at or obsolete then
-      batch.cancelled = true
-      view.job:cancel("PDF viewport moved")
-    end
-  elseif
-    (urgent and urgent ~= view.loading)
-    or not wanted[view.loading]
-    or (view.rasters[view.loading] and scroll_delay(view) > 0)
-  then
-    view.job:cancel("PDF viewport moved")
-  end
 end
 
 local function warm_next(view, neighbor)
@@ -538,28 +502,14 @@ local function sharpen_page(view, queue, visible_count)
   end
 end
 
-local function request_pages(view, queue, wanted, visible_count, neighbor)
-  update_cache(view, wanted)
-  local urgent = urgent_raster(view, queue, visible_count)
-  if not urgent and not view.zoom_at then
-    warm_next(view, neighbor)
-  end
-  if view.job then
-    return cancel_raster(view, wanted, urgent)
-  end
-  if urgent then
-    local size = scroll_delay(view) > 0 and adjacent_size(view, urgent) or nil
-    return load_page(view, urgent, false, size)
-  end
-  if view.zoom_at or (view.detail and view.detail.work) then
-    return
-  end
-  local sharpen = sharpen_page(view, queue, visible_count)
-  if sharpen then
-    return load_page(view, sharpen)
-  end
-  prefetch(view, queue, wanted, visible_count)
-end
+local raster_work = {
+  trim = update_cache,
+  warm = warm_next,
+  load = load_page,
+  adjacent_size = adjacent_size,
+  sharpen = sharpen_page,
+  prefetch = prefetch,
+}
 
 local function dimensions(windows)
   local cols, rows = math.huge, math.huge
@@ -584,8 +534,12 @@ local function arrange_native(view, windows)
   end
   local saved = {}
   for _, win in ipairs(windows) do
-    saved[win] = api.nvim_win_call(win, vim.fn.winsaveview)
+    saved[win] = (view.positions and view.positions[win])
+      or view.hidden_position
+      or api.nvim_win_call(win, vim.fn.winsaveview)
+    view.hidden_position = nil
   end
+  view.positions = nil
   local previous = view.pages
   local pages, lines = layout.arrange(view.info, cols, rows, view.zoom)
   clear_pictures(view)
@@ -921,6 +875,10 @@ local function window_pages(view, win, pane, add)
   local top = topline(view, win)
   local first, last = visible_slots(view, win, pane, top, add)
   detail.prune(view.detail, pane, first, last)
+  local selection = view.selections[win]
+  if selection then
+    selection:visible(first, last)
+  end
   -- Preserve the last complete viewport until all visible pages exist.
   if view.virtual and not have_rasters(view, first, last) then
     return first - 1, last + 1
@@ -940,41 +898,13 @@ local function window_pages(view, win, pane, add)
   return first - 1, last + 1
 end
 
-local function uncovered_windows(windows, overlays)
-  if #overlays == 0 then
-    return windows
-  end
-  return vim.tbl_filter(function(win)
-    local rect = geometry.window_rect(win, {})
-    for _, overlay in ipairs(overlays) do
-      if geometry.overlaps(rect, overlay) then
-        return false
-      end
-    end
-    return true
-  end, windows)
-end
-
-local function hides_document(view, win, config)
-  -- Sixel clips every float at composition time. Keeping the pictures
-  -- registered also keeps the exact frame available when it is exposed.
-  return not view.virtual
-    and config.focusable
-    and not config.hide
-    and win ~= view.selection_menu
-end
-
 local function visible_windows(view)
-  local windows, overlays = {}, {}
+  local windows = {}
   local preferred = scroll_delay(view) > 0 and view.scroll_win
     or api.nvim_get_current_win()
   for _, win in ipairs(api.nvim_tabpage_list_wins(0)) do
     local config = api.nvim_win_get_config(win)
-    if config.relative ~= "" then
-      if hides_document(view, win, config) then
-        overlays[#overlays + 1] = geometry.window_rect(win, config)
-      end
-    elseif api.nvim_win_get_buf(win) == view.buf then
+    if config.relative == "" and api.nvim_win_get_buf(win) == view.buf then
       if win == preferred then
         table.insert(windows, 1, win)
       else
@@ -982,7 +912,7 @@ local function visible_windows(view)
       end
     end
   end
-  return uncovered_windows(windows, overlays)
+  return windows
 end
 
 local function collect_neighbors(adjacent, pane, before, after, backward)
@@ -1094,7 +1024,7 @@ refresh = function(view)
     return
   end
   view.tick = view.tick + 1
-  request_pages(view, queue, wanted, visible, neighbor)
+  raster_queue.dispatch(view, queue, wanted, visible, neighbor, raster_work)
   if not view.virtual and next(view.selections) then
     update_native_selection(view, windows)
   end
@@ -1253,6 +1183,9 @@ local function begin_selection(view, win, page, x, y, reveal)
         follow_selection(view, win, selection)
       end
       enqueue(view)
+    end,
+    function()
+      return view.document:check()
     end
   )
   view.selections[win] = selection
@@ -1540,11 +1473,12 @@ local function bind_scroll_keys(view)
     bind_scroll_key(view, key, direction, false)
     bind_scroll_key(view, key:upper(), direction, true)
   end
-  view.fast_scroll_keys = true
+  view.scroll_keys = { "j", "k", "J", "K" }
 end
 
 local function virtual_keys(view)
   local function bind(key, step, by_height)
+    table.insert(view.scroll_keys, key)
     vim.keymap.set("n", key, function()
       view.scroll_key = nil
       local win = api.nvim_get_current_win()
@@ -1633,6 +1567,7 @@ local function start(view, info, err)
     return show_text(view, { err or "Could not read PDF." })
   end
   view.info = info
+  view.page = math.min(view.page, info.count)
   local available, reason = graphics.available()
   if available and graphics.size() then
     view.dir, reason = source.directory()
@@ -1649,6 +1584,8 @@ local function start(view, info, err)
   if view.virtual then
     view.detail = detail.new(view.path, view.dir, function()
       enqueue(view)
+    end, function()
+      return view.document:check()
     end)
     virtual_keys(view)
   end
@@ -1953,6 +1890,9 @@ local function close(view)
     return
   end
   view.closed = true
+  views[view.buf] = nil
+  view.document:close()
+  unmap_scroll_keys(view)
   clear_selections(view)
   detail.close(view.detail, view.panes)
   unwatch_pointer(view.buf)
@@ -1974,9 +1914,10 @@ local function watch_buffer(view)
     group = view.group,
     buffer = view.buf,
     callback = function()
+      view.document:check()
       prepare_windows(view)
       local win = vim.fn.win_findbuf(view.buf)[1]
-      if win and view.hidden_position then
+      if win and view.cols and view.hidden_position then
         local position = view.hidden_position
         view.hidden_position = nil
         api.nvim_win_call(win, function()
@@ -1993,12 +1934,13 @@ local function watch_buffer(view)
       view.scroll_key = nil
       local win = vim.fn.win_findbuf(view.buf)[1]
       local pane = win and window_layout(view, win)
-      if pane and pane.pages then
+      if (view.virtual or view.cols) and pane and pane.pages then
         if view.virtual then
           view.anchor = { pages = pane.pages, top = topline(view, win) }
         else
           view.hidden_position = api.nvim_win_call(win, vim.fn.winsaveview)
         end
+        view.page = layout.page_at(pane.pages, topline(view, win))
       end
       enqueue(view)
     end,
@@ -2037,11 +1979,21 @@ local function watch_reading_colors(view)
   })
 end
 
+local function watch_file(view)
+  api.nvim_create_autocmd("FocusGained", {
+    group = view.group,
+    callback = function()
+      view.document:check()
+    end,
+  })
+end
+
 local function watch(view)
   view.group = api.nvim_create_augroup("IaraPDF" .. view.buf, { clear = true })
   watch_buffer(view)
   watch_page_address(view)
   watch_reading_colors(view)
+  watch_file(view)
   api.nvim_create_autocmd({
     "WinResized",
     "WinScrolled",
@@ -2073,9 +2025,46 @@ local function watch(view)
   })
 end
 
-function M.open(bufnr)
+local function reading_state(view)
+  local panes, positions = {}, view.positions or {}
+  for win, pane in pairs(view.panes) do
+    panes[win] = { zoom = pane.zoom, pan = pane.pan, pages = pane.pages }
+  end
+  if view.cols then
+    for _, win in ipairs(vim.fn.win_findbuf(view.buf)) do
+      positions[win] = api.nvim_win_call(win, vim.fn.winsaveview)
+    end
+  end
+  local win = vim.fn.win_findbuf(view.buf)[1]
+  local page = win
+      and (view.virtual or view.cols)
+      and api.nvim_win_call(win, function()
+        return current_page(view)
+      end)
+    or view.page
+  return {
+    page = page,
+    zoom = view.zoom,
+    monochrome = view.monochrome,
+    panes = panes,
+    tops = view.tops,
+    pages = view.pages,
+    positions = positions,
+    hidden_position = view.hidden_position,
+    anchor = view.anchor,
+  }
+end
+
+local function reload(view)
+  local reading = reading_state(view)
+  unmap_selection_keys(view)
+  close(view)
+  M.open(view.buf, reading)
+end
+
+local function new_view(bufnr, reading)
   local path = api.nvim_buf_get_name(bufnr)
-  local view = {
+  local view = vim.tbl_extend("force", {
     path = path,
     buf = bufnr,
     name = vim.fn.strtrans(vim.fs.basename(path)),
@@ -2089,8 +2078,24 @@ function M.open(bufnr)
     pictures = {},
     rasters = {},
     prefetch_failed = {},
+    scroll_keys = {},
     tick = 0,
-  }
+  }, reading or {})
+  view.document = Document.new(path, function()
+    reload(view)
+  end)
+  return view
+end
+
+function M.open(bufnr, reading)
+  local previous = views[bufnr]
+  if previous then
+    reading = reading or reading_state(previous)
+    unmap_selection_keys(previous)
+    close(previous)
+  end
+  local view = new_view(bufnr, reading)
+  views[bufnr] = view
   local options = vim.bo[bufnr]
   options.buftype = "nofile"
   options.bufhidden = "hide"
@@ -2100,9 +2105,9 @@ function M.open(bufnr)
   prepare_windows(view)
   map_keys(view)
   watch(view)
-  view.job = source.info(path, function(info, err)
+  view.job = source.info(view.path, function(info, err)
     view.job = nil
-    if not view.closed then
+    if not view.closed and view.document:check() then
       start(view, info, err)
     end
   end)

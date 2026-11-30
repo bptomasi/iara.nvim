@@ -7,6 +7,7 @@ local common = require("bootstrap.common")
 local lazy = require("iara.core.lazy")
 local startup = require("bootstrap.startup")
 local verify = require("bootstrap.verify")
+local file_lock = require("iara.core.file_lock")
 
 local M = {}
 
@@ -93,8 +94,27 @@ function M.current(layout)
   return dir
 end
 
----Remove releases that are neither current nor previous. Only
----directories with a manifest are Iara's; anything else is kept.
+local function retire(layout, dir, lease_path)
+  local work = common.new_temporary(layout)
+  local lease = file_lock.acquire(lease_path, false)
+  if lease then
+    -- Remove the public name before deleting the lock file. A startup
+    -- must never acquire a new lock while this directory is being pruned.
+    local ok, err = vim.uv.fs_rename(dir, work .. "/retired")
+    if not ok then
+      common.say("could not retire old release " .. dir .. ": " .. err)
+    end
+  end
+  if vim.fn.delete(work, "rf") ~= 0 then
+    common.say("could not remove retired release data in " .. work)
+  end
+  if lease then
+    vim.uv.fs_close(lease)
+  end
+end
+
+---Prune obsolete releases that support leases. Older editors may still
+---use releases built before leasing was introduced.
 local function prune(layout)
   local root = release_root(layout)
   if not root then
@@ -106,15 +126,16 @@ local function prune(layout)
   }
   for name, kind in vim.fs.dir(root) do
     local dir = root .. "/" .. name
+    local lease_path = dir .. "/" .. lazy.RELEASE_LEASE
+    local lease = kind == "directory" and vim.uv.fs_lstat(lease_path)
     if
-      kind == "directory"
+      lease
+      and lease.type == "file"
       and not keep[dir]
       and vim.uv.fs_realpath(dir) == dir
       and lazy.read_manifest(dir)
     then
-      if vim.fn.delete(dir, "rf") ~= 0 then
-        common.say("could not prune old release " .. dir)
-      end
+      retire(layout, dir, lease_path)
     end
   end
 end

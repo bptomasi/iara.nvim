@@ -215,6 +215,24 @@ local function expect_refused(pattern)
   eq(run("return term_close_handlers()"), before)
 end
 
+T["accepts runtime changes outside the terminal handler"] = function()
+  local runtime = helpers.temp_dir()
+  run(
+    [[
+    local source = vim.env.VIMRUNTIME .. "/lua/vim/_core/defaults.lua"
+    local target = ... .. "/lua/vim/_core/defaults.lua"
+    vim.fn.mkdir(vim.fs.dirname(target), "p")
+    local lines = vim.fn.readfile(source)
+    lines[#lines + 1] = "-- unrelated runtime change"
+    vim.fn.writefile(lines, target)
+    vim.env.VIMRUNTIME = ...
+    retention.setup({})
+  ]],
+    { runtime }
+  )
+  eq(available(), { true })
+end
+
 T["refused setup"] = MiniTest.new_set()
 
 local refused = T["refused setup"]
@@ -232,13 +250,18 @@ refused["keeps native handlers when the checksum differs"] = function()
     local target = runtime .. "/lua/vim/_core/defaults.lua"
     vim.fn.mkdir(vim.fn.fnamemodify(target, ":h"), "p")
     local lines = vim.fn.readfile(source, "b")
-    table.insert(lines, "-- patched")
+    for index, line in ipairs(lines) do
+      if line:find("table.concat(argv", 1, true) then
+        lines[index] = line .. " -- modified handler"
+        break
+      end
+    end
     vim.fn.writefile(lines, target, "b")
     vim.env.VIMRUNTIME = runtime
   ]],
     { runtime }
   )
-  expect_refused("has SHA%-256 %x+, expected 59c5279b")
+  expect_refused("has SHA%-256 %x+, expected 471ff880")
   eq(exit_case({ own = true, status = 0 }).valid, false)
 end
 

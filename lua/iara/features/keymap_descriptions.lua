@@ -132,10 +132,9 @@ local DETAILS = {
     .. " text. Enter sends the question and shows the answer alongside it.",
   ["Ask Claude about the selection"] = "Opens Ask AI with Claude as the"
     .. " backend for the selected text.",
-  ["Close the Ask AI popup"] = "Closes the question and answer panes.",
+  ["Close the Ask AI popup"] = "Closes the entire Ask AI workspace and"
+    .. " cancels any answer in progress.",
   ["Copy the answer"] = "Copies the current answer to the clipboard.",
-  ["Cancel the answer"] = "Stops the answer in progress. When no answer is"
-    .. " running, leaves Insert mode.",
   ["Switch popup window"] = "Moves between the question and answer panes.",
   ["Ask"] = "Sends the question or follow-up with the selected text.",
   ["New line"] = "Inserts a line break in the question. Enter submits it.",

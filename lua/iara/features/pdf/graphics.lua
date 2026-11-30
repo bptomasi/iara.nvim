@@ -3,6 +3,7 @@ local M = {}
 local api = vim.api
 local image
 local sixel
+local kitty
 local kitty_selection
 
 local function backend()
@@ -41,7 +42,6 @@ function M.options()
     hijack_file_patterns = {},
     max_width_window_percentage = 100,
     max_height_window_percentage = 100,
-    window_overlap_clear_enabled = true,
   }
 end
 
@@ -60,8 +60,10 @@ function M.available()
     end
     image = plugin
   end
-  if protocol == "sixel" and not sixel then
-    sixel = require("iara.features.pdf.sixel")
+  if protocol == "sixel" then
+    sixel = sixel or require("iara.features.pdf.sixel")
+  else
+    kitty = kitty or require("iara.features.pdf.kitty")
   end
   return true
 end
@@ -79,6 +81,8 @@ end
 function M.refresh()
   if sixel then
     sixel.refresh()
+  elseif kitty then
+    kitty.refresh()
   end
 end
 
@@ -152,21 +156,7 @@ function M.picture(path, win, buf, rect)
   if sixel then
     return sixel.picture(path, win, buf, rect)
   end
-  local picture = assert(
-    image.from_file(path, {
-      window = win,
-      buffer = buf,
-      x = rect.x,
-      y = rect.y,
-      width = rect.width,
-      height = rect.height,
-      max_height_window_percentage = math.huge,
-      overlap = rect.height + 1,
-    }),
-    "image.nvim could not open the rendered page"
-  )
-  picture:render()
-  return picture
+  return kitty.picture(path, win, buf, rect)
 end
 
 function M.clear(pictures)

@@ -164,7 +164,9 @@ of an explicitly trusted project.
   (`formatters.python = { "ruff_format" }`). An empty table `{}` replaces
   a list but leaves a map unchanged.
 - `false` removes an optional capability; `true` is shorthand for `{}`.
-- Every `false` in the personal layer wins over the project policy.
+- A named setting disabled in the personal layer wins over the policy.
+  Whole lists are replaced. Flags in their entries have no positional
+  precedence over a different list.
 - Personal configuration: a Lua file returning a table, at
   `$IARA_PERSONAL` or `stdpath("config")/lua/user.lua` (gitignored). A
   missing file means defaults; a file returning nothing is empty.
@@ -1076,8 +1078,8 @@ quickfix list.
 ### 9.9 `iara.features.picker.modal` and `.layout` (UX4): modes, panes
 
 Every Iara picker (Find files, Find in files, chained steps, the key
-search of D4) opens in Normal mode with its list focused. `i` edits
-the query in the prompt and `Esc` returns to Normal mode. Keys of
+search of D4) opens in Normal mode. The search pickers focus the prompt.
+`i` edits the query in the prompt and `Esc` returns to Normal mode. Keys of
 Normal mode (also bound in the list window): `j`/`k` and arrows with
 counts (wrapping), `gg`/`G`, `Ctrl-d`/`Ctrl-u` half a page (both
 modes), `Ctrl-f`/`Ctrl-b` a page (Insert mode keeps them for preview
@@ -1316,9 +1318,10 @@ function M.dispose(id) end
 Event `IaraTerminalChanged`, data `{ id, status, previous, generation }`.
 `status` may also be "disposed" (on `dispose()` or when the live buffer
 is wiped). The first event after `create` has `previous = "starting"`.
-Limits: 10,000 lines of scrollback; 8 running and 4 exited records.
-Retained old transcripts count toward the 4 exited records; `create`
-and `restart` are refused with "cap" at either limit. A second main
+Limits: 10,000 lines of scrollback and 8 running jobs. `create` and
+`restart` reserve room against the 4-transcript limit. Old transcripts
+count toward that limit. Concurrent exits keep their output even when
+they cross the limit, and further admissions wait for disposal. A second main
 terminal for one project is a programming error and raises. The
 registry itself never disposes an exited record; the close-on-exit
 policies of 10.2 and 12.2 call `dispose` (T4).
@@ -1716,8 +1719,10 @@ question 16 KiB, request 256 KiB, 8 questions per popup, answer 256 KiB
 `extras.ai.argv` replaces the command for that backend before the
 one-shot arguments, needs `backend`, and is refused (reported, ignored)
 when `unsafe_argument` finds anything.
-Escape closes from either pane, Tab switches panes, and a left mouse
-drag from the top border moves both panes together within the editor.
+Escape follows Vim modes. `Ctrl-c`, `:q`, and Normal-mode `q` close the
+workspace and stop its running request. The action menu can cancel a
+request while keeping its workspace open. Tab switches panes, and a
+left mouse drag from the top border moves them together within the editor.
 (R2-B) A run that exits 0 with a blank answer fails the turn with "No
 answer received from <CLI> (exit status 0)" and the stderr tail, never
 an empty "done" answer.
@@ -1821,7 +1826,9 @@ Set `extras.ai.history` to `false` to stop recording new answers.
   origin, manager, plugin commits, parser repo/commit/sha256,
   tree-sitter and cc versions), publish it as
   `releases/<UTC time>-<suffix>`, verify it against the manifest, and
-  remove releases that are neither current nor previous after activation.
+  retire obsolete releases marked with a lease file when no editor holds
+  their lease. Move each release out of the store before deleting its
+  files. Releases that predate session leases are kept.
   Activation stages the new `current` link before changing `previous`.
   If replacing `current` fails, it restores the old `previous` link or
   reports its original target if the restore also fails. Install refuses any

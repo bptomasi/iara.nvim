@@ -4,7 +4,7 @@
 --- force-deletes a terminal buffer whose job was the unadorned 'shell' and
 --- exited with status 0. Iara-owned terminals must keep their transcript,
 --- so setup() replaces exactly that handler (identified by a fingerprint
---- of the pinned runtime) with a wrapper that skips owned buffers and
+--- of that handler) with a wrapper that skips owned buffers and
 --- calls the original for every other buffer. Any doubt about the handler
 --- leaves native defaults untouched and disables Iara terminal creation.
 local M = {}
@@ -13,16 +13,14 @@ local GROUP = "nvim.terminal"
 local EVENT = "TermClose"
 local DEFAULTS_PATH = "/lua/vim/_core/defaults.lua"
 
----Fingerprint of the shipped handler in the pinned runtime (ARCH,
----Terminal and agent lifecycle). A new runtime needs a reviewed update.
+---Fingerprint only the registration and callback that Iara replaces.
+---Unrelated changes and line shifts in the runtime are immaterial.
 local FINGERPRINT = {
   pattern = "*",
   desc = "Automatically close terminal buffers when started with no "
     .. "arguments and exiting without an error",
   source = "@vim/_core/defaults",
-  first_line = 581,
-  last_line = 590,
-  sha256 = "59c5279b602650b42acbb051e6ee5a36dfc6ee1f8f92e625c8d2d4b461f55368",
+  sha256 = "471ff8805041080da0ef0ce2774982abf63b6440e21bc1ab094aee0b4438d366",
 }
 
 local WRAPPER_DESC = "Iara: " .. FINGERPRINT.desc .. " (Iara-owned kept)"
@@ -76,36 +74,32 @@ local function options_match(autocmd)
     and type(autocmd.callback) == "function"
 end
 
----Whether the callback was defined at the fingerprinted source location.
----@param callback function
----@return boolean
+local function defaults_path()
+  return (vim.env.VIMRUNTIME or "") .. DEFAULTS_PATH
+end
+
 local function source_matches(callback)
   local info = debug.getinfo(callback, "S")
   return info.source == FINGERPRINT.source
-    and info.linedefined == FINGERPRINT.first_line
-    and info.lastlinedefined == FINGERPRINT.last_line
+    or info.source == "@" .. defaults_path()
 end
 
----Check the SHA-256 of the runtime's defaults.lua, which also confirms
----the handler is registered with `nested = true`.
----@return string|nil reason Nil when the checksum matches.
-local function check_defaults_file()
-  local path = (vim.env.VIMRUNTIME or "") .. DEFAULTS_PATH
-  local file = io.open(path, "rb")
-  if not file then
-    return ("cannot read %s"):format(path)
+---Check just the registered callback and its options, including nested.
+local function check_handler(callback)
+  local path = defaults_path()
+  local info = debug.getinfo(callback, "S")
+  local first, last = info.linedefined - 3, info.lastlinedefined + 1
+  local ok, lines = pcall(vim.fn.readfile, path, "", last)
+  if not ok or #lines < last or first < 1 then
+    return ("cannot read terminal handler in %s"):format(path)
   end
-  local content = file:read("*a")
-  file:close()
-  local actual = vim.fn.sha256(content)
+  local actual = vim.fn.sha256(table.concat(lines, "\n", first, last) .. "\n")
   if actual ~= FINGERPRINT.sha256 then
-    return ("%s has SHA-256 %s, expected %s"):format(
-      path,
+    return ("terminal handler has SHA-256 %s, expected %s"):format(
       actual,
       FINGERPRINT.sha256
     )
   end
-  return nil
 end
 
 ---Find exactly one autocmd matching the shipped handler's fingerprint.
@@ -130,7 +124,7 @@ local function find_shipped_handler()
         #matches
       )
   end
-  local file_problem = check_defaults_file()
+  local file_problem = check_handler(matches[1].callback)
   if file_problem then
     return nil, file_problem
   end

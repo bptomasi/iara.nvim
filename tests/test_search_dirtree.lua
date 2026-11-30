@@ -86,7 +86,7 @@ local function open_step()
   child.lua([[T.session = require("iara.features.search").open(...)]], {
     { mode = "files" },
   })
-  wait_for("vim.bo.filetype == 'snacks_picker_list'")
+  wait_for("vim.bo.filetype == 'snacks_picker_input'")
   eq(child.api.nvim_get_mode().mode, "n")
   wait_for("T.settled()")
   child.type_keys("<A-d>")

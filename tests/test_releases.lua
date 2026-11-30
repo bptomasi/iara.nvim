@@ -208,6 +208,8 @@ update["prunes obsolete releases and preserves linked directories"] = function()
   helpers.write_file(outside .. "/marker", "keep")
   assert(vim.uv.fs_symlink(outside, store .. "/linked"))
   vim.fn.mkdir(store .. "/ordinary")
+  local legacy = store .. "/before-leases"
+  helpers.write_file(legacy .. "/release.json", read(first .. "/release.json"))
   local checkout = checkout_at(repo, repo.first)
   helpers.write_file(checkout .. "/prune-note.txt", "new configuration\n")
   eq(step(env, { "--update" }, checkout).code, 0)
@@ -215,6 +217,55 @@ update["prunes obsolete releases and preserves linked directories"] = function()
   eq(vim.uv.fs_readlink(store .. "/linked"), outside)
   eq(read(outside .. "/marker"), "keep")
   eq(exists(store .. "/ordinary"), true)
+  eq(exists(legacy), true)
+end
+
+local function start_leased_probe(env, first)
+  local dir = helpers.temp_dir()
+  local signal, script = dir .. "/ready", dir .. "/probe.lua"
+  helpers.write_file(
+    script,
+    ([[
+    local path = %q
+    vim.fn.writefile({"ready"}, path)
+    assert(vim.wait(60000, function() return vim.uv.fs_stat(path .. ".go") end))
+    assert(require("iara_release_fixture") == "A")
+    io.stdout:write(require("fixture_plugin").version)
+    assert(require("iara.core.lazy").paths().release == %q)
+  ]]):format(signal, first)
+  )
+  local editor = vim.system({
+    vim.v.progpath,
+    "--headless",
+    "+luafile " .. vim.fn.fnameescape(script),
+    "+qa!",
+  }, { env = env, text = true })
+  eq(
+    vim.wait(10000, function()
+      return exists(signal)
+    end),
+    true
+  )
+  return editor, signal
+end
+
+update["open editors keep their release across two updates"] = function()
+  local repo, env = fixture.plugin_repo(), helpers.isolated_env()
+  local first_checkout = checkout_at(repo, repo.first)
+  local module = "/lua/iara_release_fixture.lua"
+  helpers.write_file(first_checkout .. module, "return 'A'\n")
+  eq(step(env, {}, first_checkout).code, 0)
+  local first = realpath(fixture.std_paths(env).current)
+  local editor, signal = start_leased_probe(env, first)
+  local checkout = checkout_at(repo, repo.second)
+  helpers.write_file(checkout .. module, "return 'B'\n")
+  eq(step(env, { "--update" }, checkout).code, 0)
+  helpers.write_file(checkout .. "/next.txt", "next release")
+  eq(step(env, { "--update" }, checkout).code, 0)
+  eq(exists(first), true)
+  helpers.write_file(signal .. ".go", "")
+  local result = editor:wait(5000)
+  eq({ result.code, result.stdout }, { 0, "1" })
 end
 
 update["does not reuse modified plugin files at the pinned commit"] = function()

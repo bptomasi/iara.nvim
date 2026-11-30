@@ -222,12 +222,18 @@ local function validate_layer(layer, source)
   return copy, check_capabilities(copy, source)
 end
 
----Force every `false` leaf of the personal layer into `config`.
+---Force personal disables for named settings. List entries have no
+---positional identity across configuration layers.
 local function apply_disables(config, personal)
   for key, value in pairs(personal) do
     if value == false then
       config[key] = false
-    elseif type(value) == "table" and type(config[key]) == "table" then
+    elseif
+      type(value) == "table"
+      and type(config[key]) == "table"
+      and not is_list(value)
+      and not is_list(config[key])
+    then
       apply_disables(config[key], value)
     end
   end

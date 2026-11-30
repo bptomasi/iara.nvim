@@ -49,7 +49,7 @@ function M.relocate(before, after, row)
     return 1
   end
   local page = M.page_at(before, row)
-  local old, new = before[page], after[page]
+  local old, new = before[page], after[math.min(page, #after)]
   local offset = math.min(row - old.row, old.height)
   return new.row + math.floor(offset * new.height / old.height + 0.5)
 end

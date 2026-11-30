@@ -75,9 +75,27 @@ function M.capabilities()
   return capabilities
 end
 
-local function guarded_callback(bufnr, on_dir)
+local activation = 0
+
+local function guarded_callback(bufnr, pending, on_dir)
+  local token = {}
+  local generation = activation
+  local name = vim.api.nvim_buf_get_name(bufnr)
+  local filetype = vim.bo[bufnr].filetype
+  pending[bufnr] = token
   local function accept(root)
-    if enabled and eligibility.is_eligible(bufnr) then
+    if pending[bufnr] ~= token then
+      return
+    end
+    pending[bufnr] = nil
+    if
+      enabled
+      and activation == generation
+      and vim.api.nvim_buf_is_loaded(bufnr)
+      and vim.api.nvim_buf_get_name(bufnr) == name
+      and vim.bo[bufnr].filetype == filetype
+      and eligibility.is_eligible(bufnr)
+    then
       on_dir(root)
     end
   end
@@ -99,12 +117,13 @@ end
 ---@return fun(bufnr: integer, on_dir: fun(root: string?))
 function M.gated_root_dir(base)
   local original, markers = base.root_dir, base.root_markers
+  local pending = setmetatable({}, { __mode = "v" })
   return function(bufnr, on_dir)
     if not enabled or not eligibility.is_eligible(bufnr) then
       return
     end
     if type(original) == "function" then
-      return original(bufnr, guarded_callback(bufnr, on_dir))
+      return original(bufnr, guarded_callback(bufnr, pending, on_dir))
     end
     if type(original) == "string" then
       return on_dir(original)
@@ -131,6 +150,7 @@ end
 ---Toggle Iara's language servers for this session.
 function M.toggle()
   enabled = not enabled
+  activation = activation + 1
   local names = vim.tbl_keys(owned)
   if #names > 0 then
     vim.lsp.enable(names, enabled)

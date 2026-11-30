@@ -99,7 +99,10 @@ end
 
 local function check_question(conversation, question)
   if M.busy(conversation) then
-    return failure("busy", "an answer is still running; Ctrl-c cancels it")
+    return failure(
+      "busy",
+      "an answer is still running; use Cancel the answer in Ctrl-g actions"
+    )
   end
   if question == "" then
     return failure("empty", "type a question first")

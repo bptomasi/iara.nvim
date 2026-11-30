@@ -31,8 +31,9 @@
 --   owner       one provisioning run at a time
 --
 -- Install and update promote a new release as a whole by switching the
--- "current" link; the release it replaces becomes "previous" and older
--- ones are removed. Restart Iara to activate a promoted release.
+-- "current" link. The replaced release becomes "previous". Older
+-- releases can be removed once no editor is using them.
+-- Restart Iara to activate a promoted release.
 -- Rollback swaps current and previous, offline and without Git.
 --
 -- A record left by an interrupted run stops every step except --repair,

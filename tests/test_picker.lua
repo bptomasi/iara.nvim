@@ -713,6 +713,46 @@ end
 
 T["read cache"] = MiniTest.new_set()
 
+T["read cache"]["discards a preview truncated after the scan"] = function()
+  local path = write("changing.txt", string.rep("a", 70000) .. "\nsecond\n")
+  local result = child.lua(
+    [[
+    local path = ...
+    local uv = vim.uv
+    local read = require("iara.features.picker.read")
+    local original_read, original_close = uv.fs_read, uv.fs_close
+    local descriptor, closed, result
+    uv.fs_read = function(fd, size, offset, callback)
+      if callback and offset > 0 and not descriptor then
+        local writer = assert(uv.fs_open(path, "w", 0))
+        assert(uv.fs_write(writer, "short\n", 0))
+        assert(uv.fs_close(writer))
+        descriptor = fd
+      end
+      return original_read(fd, size, offset, callback)
+    end
+    uv.fs_close = function(fd, ...)
+      if fd == descriptor then
+        closed = true
+      end
+      return original_close(fd, ...)
+    end
+    read.window(path, 1, function(err, window)
+      result = { err = err, returned_window = window ~= nil, closed = closed }
+    end)
+    vim.wait(2000, function() return result ~= nil end, 5)
+    uv.fs_read, uv.fs_close = original_read, original_close
+    return result
+  ]],
+    { path }
+  )
+  eq(result, {
+    err = "file changed while reading the preview",
+    returned_window = false,
+    closed = true,
+  })
+end
+
 T["read cache"]["keeps the most recent windows within its limits"] = function()
   local paths = {
     write("a.txt", "a\n"),

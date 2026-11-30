@@ -104,9 +104,10 @@ score["uses smart case"] = function()
   eq(fuzzy.score("Readme", "README.md"), nil)
 end
 
-score["compares non-ASCII bytes exactly"] = function()
+score["matches whole non-ASCII characters"] = function()
   eq(type(fuzzy.score("ação", "docs/ação.md")), "number")
   eq(fuzzy.score("AÇÃO", "docs/ação.md"), nil)
+  eq(fuzzy.score("á", "Série-¡teste.md"), nil)
 end
 
 score["prefers consecutive matches over scattered ones"] = function()

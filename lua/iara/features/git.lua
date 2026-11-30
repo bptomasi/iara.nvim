@@ -275,6 +275,10 @@ local function worktree_hunks(cwd, ctx)
   end
 end
 
+local function chosen_hunk(picker, current)
+  return picker.list.selected[1] or current
+end
+
 local function jump_hunk(picker, item, buf, baseline)
   if picker.closed or vim.startswith(api.nvim_get_mode().mode, "i") then
     return
@@ -285,7 +289,7 @@ local function jump_hunk(picker, item, buf, baseline)
 end
 
 local function open_hunk(picker, current, base)
-  local item = picker.list.selected[1] or current
+  local item = chosen_hunk(picker, current)
   if not item then
     return
   end
@@ -302,7 +306,11 @@ local function open_hunk(picker, current, base)
   local baseline = item.staged and ":" or base
   if baseline then
     revision.read(item.cwd, { "show", baseline .. item.file }, function(text)
-      if api.nvim_buf_is_loaded(buf) then
+      if
+        not picker.closed
+        and api.nvim_buf_is_loaded(buf)
+        and chosen_hunk(picker, picker:current({ resolve = false })) == item
+      then
         jump_hunk(picker, item, buf, text)
       end
     end)

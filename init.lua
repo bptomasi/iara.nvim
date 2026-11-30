@@ -10,21 +10,26 @@ local source = debug.getinfo(1, "S").source:gsub("^@", "")
 local iara_dir = vim.fn.fnamemodify(source, ":p:h")
 local real_dir = vim.uv.fs_realpath(iara_dir) or iara_dir
 
-local function on_runtimepath()
-  for _, entry in ipairs(vim.opt.runtimepath:get()) do
-    if (vim.uv.fs_realpath(entry) or entry) == real_dir then
-      return true
-    end
+-- Keep runtime lookups on the same release after current is switched.
+local after = real_dir .. "/after"
+for _, entry in ipairs(vim.opt.runtimepath:get()) do
+  local resolved = vim.uv.fs_realpath(entry)
+  if entry ~= real_dir and resolved == real_dir then
+    vim.opt.runtimepath:remove(entry)
+  elseif
+    entry ~= after
+    and vim.endswith(entry, "/after")
+    and vim.uv.fs_realpath(vim.fs.dirname(entry)) == real_dir
+  then
+    vim.opt.runtimepath:remove(entry)
+    vim.opt.runtimepath:append(after)
   end
-  return false
 end
-
-if not on_runtimepath() then
-  vim.opt.runtimepath:prepend(iara_dir)
-end
+vim.opt.runtimepath:prepend(real_dir)
 
 -- A defect in composition itself must still leave native editing usable.
 local ok, problem = xpcall(function()
+  require("iara.core.lazy").pin_release()
   require("iara").setup()
 end, debug.traceback)
 if not ok then

@@ -267,6 +267,32 @@ T["finds a commit by its full object ID"] = function()
   eq(picker_lua("git_log", "return picker:current().commit"), head)
 end
 
+T["a stale diff resolution cannot open a different result"] = function()
+  write("service.go", "staged service change")
+  write("clean.txt", "staged clean change")
+  git("add", "--", "service.go", "clean.txt")
+  editor:input(" gd")
+  await_count("git_diff", 2)
+  local stayed = picker_lua(
+    "git_diff",
+    [[
+    local revision = require("iara.features.git_revision")
+    local original = revision.read
+    local finished
+    revision.read = function(_, _, done) finished = done end
+    picker:action("confirm")
+    revision.read = original
+    assert(finished)
+    local confirmed = picker:current().file
+    picker.list:move(1, false, true)
+    assert(picker:current().file ~= confirmed)
+    finished("baseline")
+    return not picker.closed
+  ]]
+  )
+  eq(stayed, true)
+end
+
 T["previews a literal rename and opens a removed file as a patch"] = function()
   git("mv", "clean.txt", "AB old.txt")
   git("commit", "-qm", "Move the fixture")

@@ -233,6 +233,51 @@ end
 local graphical = MiniTest.new_set({ hooks = { pre_case = mock_graphics } })
 T["graphics"] = graphical
 
+graphical["reloading a hidden PDF preserves the reading position"] = function()
+  open()
+  wait_drawings(function(items)
+    return #items == 1
+  end)
+  child.type_keys("2G")
+  wait_drawings(function()
+    return child.lua_get("vim.w.iara_pdf_page") == " 2/3 "
+  end)
+  local pdf = child.api.nvim_get_current_buf()
+  child.cmd("enew")
+  helpers.write_file(file, "%PDF rebuilt fixture")
+  wait_drawings(function(items)
+    return #items == 0
+      and child.lua_get("vim.api.nvim_buf_get_lines(..., 0, 3, false)", {
+          pdf,
+        })[3]
+        == "Reading PDF…"
+  end)
+  child.api.nvim_win_set_buf(0, pdf)
+  wait_drawings(function(items)
+    return #items > 0 and child.lua_get("vim.w.iara_pdf_page") == " 2/3 "
+  end)
+end
+
+graphical["text fallback drops graphical scroll keys"] = function()
+  child.lua([[require("iara.features.pdf.graphics").virtual_scroll =
+    function() return true end]])
+  open()
+  wait_drawings(function(items)
+    return #items == 1
+  end)
+  eq(
+    child.lua_get([[vim.fn.maparg("<C-d>", "n", false, true).desc]]),
+    "Scroll PDF"
+  )
+  child.lua([[require("iara.features.pdf.graphics").available =
+    function() return false end]])
+  helpers.write_file(file, "%PDF rebuilt fixture")
+  wait_page(1)
+  eq(child.fn.maparg("<C-d>", "n"), "")
+  child.type_keys("j")
+  wait_page(2)
+end
+
 graphical["a popup beside a PDF leaves its frame alone"] = function()
   open()
   local pdf = child.api.nvim_get_current_win()
@@ -444,7 +489,7 @@ graphical["keeps the scroll position when switching buffers"] = function()
   eq(child.fn.line("w0"), 6)
 end
 
-graphical["a background float only hides the PDF split it covers"] = function()
+graphical["overlapping floats leave both PDF pictures registered"] = function()
   open()
   wait_drawings(function(items)
     return #items == 1
@@ -458,16 +503,12 @@ graphical["a background float only hides the PDF split it covers"] = function()
     eq(item.rect.x, math.floor((width - item.rect.width) / 2))
   end
   local pdf_win = child.api.nvim_get_current_win()
-  local right = child.fn.win_getid(2)
   child.lua([[
     _G.overlay = vim.api.nvim_open_win(vim.api.nvim_create_buf(false, true),
       false, { relative = "editor", row = 1, col = 1, width = 20, height = 3 })
   ]])
-  wait_drawings(function(items)
-    return #items == 1 and items[1].win == right
-  end)
   child.api.nvim_set_current_win(pdf_win)
-  eq(#drawings(), 1)
+  eq(#drawings(), 2)
   child.lua("vim.api.nvim_win_close(_G.overlay, true)")
   wait_drawings(function(items)
     return #items == 2
@@ -1009,6 +1050,65 @@ graphical["monochrome toggles in one PDF split at a time"] = function()
   child.cmd("wincmd p")
   child.type_keys("<C-r>")
   eq(child.lua_get("pdf_control().monochrome()"), vim.NIL)
+end
+
+T["Kitty changes the placements around an overlapping window"] = function()
+  local png = helpers.temp_dir() .. "/page.png"
+  helpers.write_file(
+    png,
+    ("\0"):rep(12) .. "IHDR" .. string.char(0, 0, 0, 120, 0, 0, 0, 120)
+  )
+  local result = child.lua(
+    [[
+    local png = ...
+    local frames = {}
+    vim.api.nvim_ui_send = function(bytes) frames[#frames + 1] = bytes end
+    local kitty = require("iara.features.pdf.kitty")
+    local win = vim.api.nvim_get_current_win()
+    local buf = vim.api.nvim_get_current_buf()
+    local function measure()
+      kitty.refresh()
+      assert(vim.wait(2000, function() return #frames > 0 end))
+      local frame = table.remove(frames, 1)
+      return select(2, frame:gsub("a=p,", "")), frame
+    end
+    local picture = kitty.picture(png, win, buf,
+      { x = 1, y = 0, width = 20, height = 9, preview = true })
+    local first = measure()
+    local float = vim.api.nvim_open_win(vim.api.nvim_create_buf(false, true),
+      false, { relative = "editor", row = 2, col = 4, width = 5, height = 3 })
+    local partial, clipped = measure()
+    vim.api.nvim_win_close(float, true)
+    local restored, final = measure()
+    picture:clear()
+    return { first, partial, restored, clipped:find("a=t,", 1, true) == nil,
+      final:find("a=d,d=i", 1, true) ~= nil }
+  ]],
+    { png }
+  )
+  eq(result, { 1, 4, 1, true, true })
+end
+
+T["selection reloads its visible marks after a cache eviction"] = function()
+  local result = child.lua([[
+    local source = require("iara.features.pdf.source")
+    local lines = { { text = "Hi", x = {0, 0.5, 1}, top = 0, bottom = 0.5 } }
+    source.text_layout = function(_, _, done)
+      vim.schedule(function() done(lines) end)
+      return { cancel = function() end }
+    end
+    local selected = require("iara.features.pdf.selection").new(
+      "fixture.pdf", 12, function() end)
+    for page = 1, 9 do
+      selected:remember(page, lines)
+      selected:place(page, 1, 1)
+    end
+    local evicted = selected:marks(1) == nil
+    selected:visible(1, 1)
+    local restored = vim.wait(2000, function() return selected:marks(1) end)
+    return { evicted, restored }
+  ]])
+  eq(result, { true, true })
 end
 
 T["Sixel recolors follow the editor and terminal"] = function()

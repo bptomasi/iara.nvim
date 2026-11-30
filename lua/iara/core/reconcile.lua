@@ -14,6 +14,7 @@
 local M = {}
 
 local uv = vim.uv
+local file_version = require("iara.core.file_version")
 
 ---Admission limits for disk snapshots.
 local LIMITS = {
@@ -51,6 +52,7 @@ local state = {
   conflicts = {},
   admitted = { count = 0, bytes = 0 },
   generation = 0,
+  reloading = {},
   queue = {},
   queued = {},
   draining = false,
@@ -356,7 +358,18 @@ local function read_admitted(record, generation, fd, stat, finish)
   if refused then
     return finish(refused, nil, detail)
   end
-  stream(fd, stat.size, finish)
+  stream(fd, stat.size, function(outcome, text, problem)
+    if outcome ~= "available" then
+      return finish(outcome, text, problem)
+    end
+    -- Even a same-size rewrite can mix chunks, or replace the named inode.
+    uv.fs_stat(record.path, function(err, after)
+      if err or not file_version.same(stat, after) then
+        return finish("changed", nil, "the file changed while it was read")
+      end
+      finish(outcome, text, problem)
+    end)
+  end)
 end
 
 ---Start a streamed, bounded read of the record's file.
@@ -859,21 +872,52 @@ end
 
 -- Resolution -------------------------------------------------------------
 
-local function load_disk(bufnr, record)
-  if not uv.fs_stat(record.path) then
-    local message = "the file no longer exists on disk"
-    return false, make_error("disk_unavailable", message)
+local reload_options = {
+  "fileformat",
+  "fileencoding",
+  "bomb",
+  "endofline",
+  "readonly",
+  "modifiable",
+  "modified",
+}
+
+local function reload(bufnr, path, stat)
+  local options = {}
+  local bo = vim.bo[bufnr]
+  for _, key in ipairs(reload_options) do
+    options[key] = bo[key]
   end
-  -- Clear first so the BufReadPost handler does not resolve it twice.
-  clear_conflict(bufnr, nil)
-  vim.api.nvim_buf_call(bufnr, function()
+  local lines = vim.api.nvim_buf_get_lines(bufnr, 0, -1, true)
+  state.reloading[bufnr] = true
+  local ok, err = pcall(vim.api.nvim_buf_call, bufnr, function()
     vim.cmd("silent edit!")
   end)
-  fire("IaraConflictResolved", {
-    bufnr = bufnr,
-    path = record.path,
-    choice = "load_disk",
-  })
+  state.reloading[bufnr] = nil
+  if ok and not file_version.same(stat, uv.fs_stat(path)) then
+    ok, err = false, "the file changed during reload"
+  end
+  if not ok then
+    bo.modifiable = true
+    vim.api.nvim_buf_set_lines(bufnr, 0, -1, true, lines)
+    for _, key in ipairs(reload_options) do
+      bo[key] = options[key]
+    end
+  end
+  return ok, err
+end
+
+local function load_disk(bufnr, record)
+  local stat = uv.fs_stat(record.path)
+  if not stat or stat.type ~= "file" then
+    return false, make_error("disk_unavailable", "no regular file to reload")
+  end
+  local ok, err = reload(bufnr, record.path, stat)
+  if not ok then
+    return false, make_error("disk_unavailable", "reload failed: " .. err)
+  end
+  close_view(bufnr)
+  clear_conflict(bufnr, "load_disk")
   return true
 end
 
@@ -893,10 +937,10 @@ function M.resolve(bufnr, choice)
   if not record then
     return false, make_error("no_conflict", "the buffer has no conflict")
   end
-  close_view(bufnr)
   if choice == "load_disk" then
     return load_disk(bufnr, record)
   end
+  close_view(bufnr)
   clear_conflict(bufnr, "keep_buffer")
   return true
 end
@@ -966,6 +1010,9 @@ end
 ---Writing the text to another file (`:w other`) resolves nothing.
 local function on_user_resolution(choice)
   return function(args)
+    if state.reloading[args.buf] then
+      return
+    end
     local record = state.conflicts[args.buf]
     local target = vim.fs.normalize(vim.fn.fnamemodify(args.file, ":p"))
     if record and target == record.path then
@@ -976,6 +1023,9 @@ local function on_user_resolution(choice)
 end
 
 local function forget(args)
+  if state.reloading[args.buf] then
+    return
+  end
   close_view(args.buf)
   clear_conflict(args.buf, nil)
 end

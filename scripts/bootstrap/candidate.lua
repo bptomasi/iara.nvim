@@ -163,6 +163,9 @@ function M.build(context, active)
     seed_parsers(active, paths, context.pins)
     provision.provision(paths, context.lock, context.pins, context.url_format)
     startup.check(work, dir, "the candidate release")
+    local lease =
+      assert(vim.uv.fs_open(dir .. "/" .. lazy.RELEASE_LEASE, "a", 384))
+    assert(vim.uv.fs_close(lease))
     manifest.write(dir, manifest.build(paths, context))
   end)
   return work, dir

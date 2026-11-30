@@ -3,45 +3,6 @@ local data = require("iara.features.pdf.sixel_data")
 local geometry = require("iara.features.pdf.geometry")
 local M = {}
 
-local function add(rects, row, col, bottom, right)
-  if row < bottom and col < right then
-    rects[#rects + 1] = {
-      row = row,
-      col = col,
-      rows = bottom - row,
-      cols = right - col,
-    }
-  end
-end
-
-local function subtract(rects, rect, overlay)
-  if not geometry.overlaps(rect, overlay) then
-    rects[#rects + 1] = rect
-    return
-  end
-  local bottom, right = rect.row + rect.rows, rect.col + rect.cols
-  local top = math.max(rect.row, overlay.row)
-  local left = math.max(rect.col, overlay.col)
-  local cut_bottom = math.min(bottom, overlay.row + overlay.rows)
-  local cut_right = math.min(right, overlay.col + overlay.cols)
-  add(rects, rect.row, rect.col, top, right)
-  add(rects, cut_bottom, rect.col, bottom, right)
-  add(rects, top, rect.col, cut_bottom, left)
-  add(rects, top, cut_right, cut_bottom, right)
-end
-
-local function exposed(slice, overlays)
-  local pieces = { slice }
-  for _, overlay in ipairs(overlays) do
-    local remaining = {}
-    for _, rect in ipairs(pieces) do
-      subtract(remaining, rect, overlay)
-    end
-    pieces = remaining
-  end
-  return pieces
-end
-
 local function clip_marks(boxes, top, height, left, right)
   local marks = {}
   for _, box in ipairs(boxes) do
@@ -90,7 +51,7 @@ end
 
 function M.fragments(slice, overlays, cell_width, marks)
   local parts = {}
-  for _, rect in ipairs(exposed(slice, overlays)) do
+  for _, rect in ipairs(geometry.uncovered(slice, overlays)) do
     local part = fragment(slice, rect, cell_width, marks)
     if part and part.bytes then
       parts[#parts + 1] = part

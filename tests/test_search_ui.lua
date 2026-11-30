@@ -174,7 +174,7 @@ local function open(request)
   child.lua("if T.picker() then T.picker():close() end")
   wait_for("vim.api.nvim_get_mode().mode == 'n'")
   child.lua("T.open(...)", { request })
-  wait_for("vim.bo.filetype == 'snacks_picker_list'")
+  wait_for("vim.bo.filetype == 'snacks_picker_input'")
   settled()
 end
 
@@ -370,7 +370,7 @@ T["Find files lists every file as it opens"] = function()
     return text
   end)()]])
   eq(last, ("%d more; type to narrow"):format(eligible - 200))
-  -- The cursor starts on the first file, and the preview shows it.
+  -- The first file is selected and shown in the preview.
   eq(child.lua_get("T.current()"), "file:content-only.txt")
   wait_for([[vim.tbl_contains(vim.api.nvim_buf_get_lines(
     T.picker().preview.win.buf, 0, -1, false), "a line with needle inside")]])
@@ -807,16 +807,16 @@ local function occurrence_rows()
   end, child.lua_get("T.ids()"))
 end
 
-T["reopening from a search prompt starts in Normal mode"] = function()
+T["reopening from a search prompt focuses it in Normal mode"] = function()
   open({ mode = "files", query = "needle" })
   for _ = 1, 3 do
     eq(mode(), "n")
-    eq(child.bo.filetype, "snacks_picker_list")
+    eq(child.bo.filetype, "snacks_picker_input")
     child.type_keys("i")
     eq(mode(), "i")
     child.lua("T.open(...)", { { mode = "files", query = "needle" } })
     wait_for("vim.api.nvim_get_mode().mode == 'n'")
-    eq(child.bo.filetype, "snacks_picker_list")
+    eq(child.bo.filetype, "snacks_picker_input")
   end
 end
 
@@ -858,6 +858,7 @@ T["j, k, counts, gg, G, and paging move over records only"] = function()
     eq(child.lua_get("T.current()"), expected)
   end
   after("j", rows[2])
+  eq(child.bo.filetype, "snacks_picker_input")
   after("k", rows[1])
   -- The group headers between them are not counted.
   after("3j", rows[4])

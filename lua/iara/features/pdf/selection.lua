@@ -7,11 +7,12 @@ local Selection = {}
 Selection.__index = Selection
 local cache_pages = 8
 
-function M.new(path, count, changed)
+function M.new(path, count, changed, current)
   return setmetatable({
     path = path,
     count = count,
     changed = changed,
+    current = current,
     pages = {},
     history = {},
   }, Selection)
@@ -24,17 +25,79 @@ function Selection:remember(page, lines)
   end
   self.history[#self.history + 1] = page
   self.pages[page] = lines
-  if #self.history > cache_pages then
-    for i, cached in ipairs(self.history) do
-      if not self.cursor or cached ~= self.cursor.page then
-        self.pages[table.remove(self.history, i)] = nil
-        break
-      end
+  self:trim(page)
+end
+
+function Selection:trim(keep)
+  local index = 1
+  while #self.history > cache_pages and index <= #self.history do
+    local page = self.history[index]
+    local visible = self.first and page >= self.first and page <= self.last
+    if
+      page ~= keep
+      and not visible
+      and (not self.cursor or page ~= self.cursor.page)
+    then
+      self.pages[table.remove(self.history, index)] = nil
+    else
+      index = index + 1
     end
   end
 end
 
+function Selection:valid()
+  return not self.closed and (not self.current or self.current())
+end
+
+local fill_visible
+
+local function finish_visible(self, page, lines)
+  self.preview_job = nil
+  if not self:valid() then
+    return
+  end
+  if lines then
+    self:remember(page, lines)
+    self.changed(false)
+  else
+    self.unavailable[page] = true
+    fill_visible(self)
+  end
+end
+
+fill_visible = function(self)
+  if self.preview_job or self.job or self.reading then
+    return
+  end
+  for page = self.first, self.last do
+    if not self.pages[page] and not self.unavailable[page] then
+      self.preview_job = source.text_layout(self.path, page, function(lines)
+        finish_visible(self, page, lines)
+      end)
+      return
+    end
+  end
+end
+
+function Selection:visible(first, last)
+  if not self.cursor then
+    return
+  end
+  local begin, finish = text.ordered(self.anchor, self.cursor)
+  first, last = math.max(first, begin.page), math.min(last, finish.page)
+  if first ~= self.first or last ~= self.last then
+    self.first, self.last, self.unavailable = first, last, {}
+    self:trim()
+  end
+  if not self.preview_job and self:valid() then
+    fill_visible(self)
+  end
+end
+
 function Selection:load(page, use)
+  if not self:valid() then
+    return
+  end
   if self.pages[page] then
     local lines = self.pages[page]
     self:remember(page, lines)
@@ -47,7 +110,7 @@ function Selection:load(page, use)
   end
   self.job = source.text_layout(self.path, page, function(lines, err)
     self.job = nil
-    if self.closed then
+    if not self:valid() then
       return
     end
     local pending = self.pending
@@ -196,7 +259,7 @@ local function append_page(excerpt, lines, page, first, last)
 end
 
 function Selection:read(use, max_bytes)
-  if not self.cursor or self.job or self.reading then
+  if not self.cursor or self.job or self.reading or not self:valid() then
     return
   end
   self.reading = true
@@ -207,7 +270,7 @@ function Selection:read(use, max_bytes)
     use(result, first.page, last.page, err)
   end
   local function page_text(page)
-    if self.closed then
+    if not self:valid() then
       return
     end
     if page > last.page then
@@ -237,6 +300,9 @@ function Selection:close()
   self.closed = true
   if self.job then
     self.job:cancel("PDF selection ended")
+  end
+  if self.preview_job then
+    self.preview_job:cancel("PDF selection ended")
   end
 end
 

@@ -6,11 +6,12 @@ local M = {}
 local cache_limit = 24 * 1024 * 1024
 local cache_entries = 4
 
-function M.new(path, dir, ready)
+function M.new(path, dir, ready, current)
   return {
     path = path,
     dir = dir,
     ready = ready,
+    current = current,
     sequence = 0,
     cache = {},
     bytes = 0,
@@ -69,6 +70,9 @@ function M.close(state, panes)
   for _, pane in pairs(panes) do
     M.prune(state, pane)
   end
+  if state.work then
+    M.discard(state.work)
+  end
   while #state.cache > 0 do
     M.discard(remove(state, #state.cache))
   end
@@ -113,10 +117,11 @@ end
 
 local function finish(state, entry, path, bytes)
   state.work, entry.job, entry.pane = nil, nil, nil
+  local current = not state.closed and (not state.current or state.current())
   if path then
     entry.path = path
     entry.bytes = bytes or entry.crop.width * entry.crop.height * 3
-    if state.closed or entry.cancelled then
+    if not current or entry.cancelled then
       M.discard(entry)
     elseif entry.ahead then
       remember(state, entry)
@@ -128,7 +133,7 @@ local function finish(state, entry, path, bytes)
   elseif entry.ahead and not entry.cancelled then
     state.failed_ahead = entry
   end
-  if not state.closed then
+  if current then
     state.ready()
   end
 end

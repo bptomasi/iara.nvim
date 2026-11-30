@@ -1,6 +1,6 @@
 --- Vim-style modes for Iara's Snacks pickers (task UX4).
 ---
---- A picker opens in Normal mode with the list focused: `j`/`k` (with counts),
+--- A picker opens in Normal mode: `j`/`k` (with counts),
 --- `gg`/`G`, `Ctrl-d`/`Ctrl-u`, `Ctrl-f`/`Ctrl-b`, `H`/`M`/`L`, `o`/`l`
 --- open, `v`/`s` split, `p` preview, `q` or `Esc` close, and
 --- `i`, `a`, `A`, `I`, `/` edit the query. `Esc` leaves Insert mode.
@@ -265,7 +265,7 @@ function Modal:set_normal(normal)
   end
 end
 
----Follow the prompt's mode after the picker opens on its list.
+---Follow the prompt's mode after the picker opens.
 ---@param picker table Snacks picker.
 function Modal:attach(picker)
   local buf = picker.input.win.buf

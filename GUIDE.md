@@ -146,7 +146,8 @@ Otherwise, it builds and starts a candidate before switching over.
 Clean plugins and parsers at the same pins can be reused offline. If
 activation fails, the current release stays active and the error says
 why. After a successful switch, Iara retains the prior release for
-rollback and prunes obsolete releases. Restart Iara to load the update.
+rollback. It prunes unused releases that support session leases and
+keeps older releases that predate leases. Restart Iara to load the update.
 
 Your personal file `~/.config/iara/lua/user.lua` lives in the current
 release; the update copies it into the new one.
@@ -284,7 +285,7 @@ last), `features` (`search`, `terminal`, `structured`), `languages`,
 **Project policy.** A file `.iara.lua` in the directory where Iara starts
 is read only when that directory is listed in the personal
 `trusted_projects`. It may not set `trusted_projects` or `hooks`, and
-every `false` in the personal layer wins over it.
+personal disables override named project settings. Whole lists are replaced.
 
 ## Mappings and commands
 
@@ -307,10 +308,10 @@ opens Neovim's index of built-in commands.
 | `Space fa` | | Find files, including hidden and ignored |
 | `Space fr` | `:IaraSearchResume` | Resume the last search |
 
-The picker opens in Normal mode with the list focused. Press `i` to
-type a query. In Insert mode, `Esc` returns to Normal mode. In Normal
-mode, `Esc` closes the picker. The prompt and footer show the current
-mode and its shortcuts.
+The picker opens in Normal mode with the cursor in the search field.
+Press `i` to type a query. In Insert mode, `Esc` returns to Normal mode.
+In Normal mode, `Esc` closes the picker. The prompt and footer show the
+current mode and its shortcuts.
 
 In Normal mode:
 
@@ -511,12 +512,15 @@ question, and press Enter. Codex streams its answer into the popup.
 When Codex is unavailable, the default tries Claude Code.
 Use `Space ac` to choose Claude explicitly.
 
-Inside the popup, `Enter` asks, `Ctrl-j` adds a line and `Ctrl-c`
-cancels an answer in progress. `Ctrl-g` opens templates for code review,
-tests and refactoring, or study cards and quizzes for PDFs and notes.
+Inside the popup, `Enter` asks, `Ctrl-j` adds a line and `Esc` returns to
+Normal mode. `Ctrl-c`, `:q` or `q` in Normal mode close the workspace
+and cancel any answer in progress. To stop an answer and keep the
+conversation open, choose **Cancel the answer** in the `Ctrl-g` menu.
+That menu also offers templates for code review, tests and refactoring,
+or study cards and quizzes for PDFs and notes.
 Pick a suggested question to edit it before sending,
 reuse the last question, copy the answer or conversation, or switch
-between Codex and Claude. `Esc` closes the popup from either pane.
+between Codex and Claude.
 In a wide terminal, the session sidebar shows the source, quick actions
 and the status of each question. `Ctrl-l` focuses it. Click or press
 `Enter` on a question to jump to its answer, `e` to reuse it, or `y` to
@@ -529,8 +533,8 @@ Inside Ask AI, use **Back to editor** in the `Ctrl-g` menu to keep the
 conversation open while working on the file. `Tab` switches between the
 conversation and input. In the conversation, `[q` and `]q` jump to
 earlier or later questions, and `i` edits the draft.
-`y` copies the answer, `o` shows the whole excerpt and `q` also closes
-in Normal mode. Each follow-up sends the excerpt and earlier answers.
+`y` copies the answer and `o` shows the whole excerpt. Each follow-up
+sends the excerpt and earlier answers.
 
 Open the history with `Space ah` or **Search saved history** in the
 sidebar. Use `i` to search by question, source, provider or date. Preview

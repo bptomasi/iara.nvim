@@ -132,12 +132,14 @@ local function bindings(popup, side)
   map("<C-g>", function()
     handlers.actions(popup)
   end, "Show Ask AI actions")
-  map("<Esc>", function()
+  local function close()
     handlers.close(popup)
-  end, "Close Ask AI")
-  map("q", function()
-    handlers.close(popup)
-  end, "Close Ask AI")
+  end
+  map("q", close, "Close the Ask AI popup")
+  vim.keymap.set({ "n", "x" }, "<C-c>", close, {
+    buffer = side.buf,
+    desc = "Close the Ask AI popup",
+  })
 end
 
 function M.setup(popup, handlers)

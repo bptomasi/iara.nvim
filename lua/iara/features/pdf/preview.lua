@@ -1,5 +1,6 @@
 --- First-page preview with the same renderer and text fallback as IaraPDF.
 local graphics = require("iara.features.pdf.graphics")
+local file_version = require("iara.core.file_version")
 local cache = require("iara.features.pdf.raster_cache")
 local source = require("iara.features.pdf.source")
 local api = vim.api
@@ -19,35 +20,13 @@ function M.target(preview, path)
   return key, api.nvim_buf_get_changedtick(buf)
 end
 
-local function dimensions(path)
-  local file = assert(io.open(path, "rb"))
-  if vim.endswith(path, ".ppm") then
-    local magic, size = file:read("*l", "*l")
-    file:close()
-    local w, h = (size or ""):match("^(%d+) (%d+)$")
-    assert(magic == "P6" and w and h, "Could not read the PDF thumbnail.")
-    return tonumber(w), tonumber(h)
-  end
-  local header = file:read(24)
-  file:close()
-  assert(
-    header and #header == 24 and header:sub(13, 16) == "IHDR",
-    "Could not read the PDF thumbnail."
-  )
-  local function uint(at)
-    local a, b, c, d = header:byte(at, at + 3)
-    return ((a * 256 + b) * 256 + c) * 256 + d
-  end
-  return uint(17), uint(21)
-end
-
 local function present(state, preview, lines)
   preview:set_lines(lines)
   state.tick = api.nvim_buf_get_changedtick(preview.win.buf)
 end
 
 local function draw(state, preview, image_path, on_error)
-  local w, h = dimensions(image_path)
+  local w, h = require("iara.features.pdf.image_size").read(image_path)
   local win = preview.win.win
   local gutter = vim.fn.getwininfo(win)[1].textoff
   local cols = math.max(1, api.nvim_win_get_width(win) - gutter)
@@ -65,10 +44,21 @@ local function draw(state, preview, image_path, on_error)
   })
 end
 
+local function current(state, path)
+  local stat = vim.uv.fs_stat(path)
+  return (not state.version and not stat)
+    or file_version.same(state.version, stat)
+end
+
+local CHANGED = "PDF changed during preview. Select it again to refresh."
+
 local function show_text(state, preview, path)
   state.job = source.text(path, 1, function(lines, err)
     state.job = nil
     if not state.closed and preview.win:valid() then
+      if not current(state, path) then
+        return present(state, preview, { CHANGED })
+      end
       present(state, preview, lines or { err or "Could not preview this PDF." })
     end
   end)
@@ -78,6 +68,9 @@ local function finish(state, preview, path, image_path)
   state.job = nil
   if state.closed or not preview.win:valid() then
     return
+  end
+  if not current(state, path) then
+    return present(state, preview, { CHANGED })
   end
   if image_path then
     state.image_path = image_path
@@ -119,7 +112,10 @@ local function rendered(state, preview, path, image, bytes)
 end
 
 function M.open(preview, path)
-  local state = { tick = api.nvim_buf_get_changedtick(preview.win.buf) }
+  local state = {
+    tick = api.nvim_buf_get_changedtick(preview.win.buf),
+    version = vim.uv.fs_stat(path),
+  }
   local available = graphics.available()
   local cell = available and graphics.size()
   if not cell then

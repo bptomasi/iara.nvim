@@ -21,10 +21,10 @@ local SPINNER_MS = 100
 
 local HINTS = {
   { "⏎", "ask" },
-  { "^j", "newline" },
-  { "^c", "cancel" },
+  { "Esc", "normal" },
+  { "^c", "close" },
   { "^g", "actions" },
-  { "Esc", "close" },
+  { "^j", "newline" },
 }
 
 local STATES = {
@@ -35,9 +35,10 @@ local STATES = {
 
 local WIDE_HINTS = {
   { "⏎", "ask" },
+  { "Esc", "normal" },
+  { "^c", "close" },
   { "^g", "actions" },
   { "^l", "session" },
-  { "Esc", "close" },
 }
 local SIDEBAR_WIDTH = 26
 
@@ -477,6 +478,14 @@ function M.close(popup)
   end
 end
 
+local function dismiss(popup)
+  if vim.fn.mode():find("^[vV\22]") then
+    vim.cmd("normal! \27")
+  end
+  vim.cmd.stopinsert()
+  M.close(popup)
+end
+
 local function notice(popup, text, group)
   table.insert(popup.notices, { text, group })
   M.render(popup)
@@ -708,6 +717,9 @@ local function actions(popup)
     session = sidebar.focus,
     history = popup.open_history and open_history or nil,
     editor = back_to_editor,
+    cancel = function(state)
+      conversation.cancel(state.conversation)
+    end,
   })
 end
 
@@ -724,7 +736,7 @@ local function setup_sidebar(popup)
     copy_turn = copy_turn,
     transcript = copy_transcript,
     input = focus_input,
-    close = M.close,
+    close = dismiss,
   })
 end
 
@@ -733,20 +745,6 @@ local function toggle_window(popup)
   local current = api.nvim_get_current_win()
   local target = current == popup.win and popup.input_win or popup.win
   api.nvim_set_current_win(target)
-end
-
-local function cancel_or_leave(popup)
-  if not conversation.cancel(popup.conversation) then
-    vim.cmd.stopinsert()
-  end
-end
-
-local function dismiss(popup)
-  if vim.fn.mode():find("^[vV\22]") then
-    vim.cmd("normal! \27")
-  end
-  vim.cmd.stopinsert()
-  M.close(popup)
 end
 
 local function map(buf, modes, lhs, fn, desc)
@@ -760,9 +758,8 @@ local function shared_keys(popup, buf)
     end
   end
   map(buf, "n", "q", bind(M.close), "Close the Ask AI popup")
-  map(buf, { "n", "i", "x" }, "<Esc>", bind(dismiss), "Close the Ask AI popup")
+  map(buf, { "n", "i", "x" }, "<C-c>", bind(dismiss), "Close the Ask AI popup")
   map(buf, "n", "y", bind(copy), "Copy the answer")
-  map(buf, { "n", "i" }, "<C-c>", bind(cancel_or_leave), "Cancel the answer")
   map(buf, { "n", "i" }, "<C-g>", bind(actions), "Show Ask AI actions")
   map(buf, { "n", "i" }, "<C-l>", bind(sidebar.focus), "Show Ask AI session")
   map(buf, { "n", "i" }, "<Tab>", bind(toggle_window), "Switch popup window")
@@ -793,13 +790,18 @@ local function set_keys(popup)
   end, "Next question")
 end
 
-local function watch_windows(popup)
-  popup.group =
-    api.nvim_create_augroup("IaraAsk" .. popup.buf, { clear = true })
+local function watch_close(popup)
   api.nvim_create_autocmd("WinClosed", {
     group = popup.group,
-    pattern = { tostring(popup.win), tostring(popup.input_win) },
-    callback = function()
+    callback = function(args)
+      local win = tonumber(args.match)
+      if
+        win ~= popup.win
+        and win ~= popup.input_win
+        and win ~= popup.sidebar.win
+      then
+        return
+      end
       -- Closing a window from WinClosed is not allowed.
       vim.schedule(function()
         M.close(popup)
@@ -807,6 +809,12 @@ local function watch_windows(popup)
       return true
     end,
   })
+end
+
+local function watch_windows(popup)
+  popup.group =
+    api.nvim_create_augroup("IaraAsk" .. popup.buf, { clear = true })
+  watch_close(popup)
   api.nvim_create_autocmd("VimResized", {
     group = popup.group,
     callback = function()

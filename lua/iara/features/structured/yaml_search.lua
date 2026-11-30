@@ -28,15 +28,7 @@ local function key_text(bufnr, key)
     return nil
   end
   local text = vim.treesitter.get_node_text(scalar, bufnr)
-  if kind == "plain_scalar" then
-    return text
-  end
-  if kind == "single_quote_scalar" then
-    return (text:sub(2, -2):gsub("''", "'"))
-  end
-  if kind == "double_quote_scalar" then
-    return path.decode_json_string(text)
-  end
+  return require("iara.features.structured.yaml_scalar").decode(text, kind)
 end
 
 ---Advance each sequence once as keys inside later entries are visited.

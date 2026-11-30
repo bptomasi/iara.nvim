@@ -300,6 +300,7 @@ end
 T["Esc shows the list keys in Normal mode, in equal panes"] = function()
   search({ mode = "files" }, "test")
   wait_screen("5 files")
+  wait_screen(preview_pill("src/api/client.test.ts"))
   settled()
   child:input("<Esc>")
   local text = wait_screen("NORMAL")

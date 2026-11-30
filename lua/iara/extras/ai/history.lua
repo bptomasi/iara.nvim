@@ -87,8 +87,7 @@ local function json(bytes)
   end
 end
 
-local function index(id)
-  local bytes = read(path(id, ".jsonl"), INDEX_BYTES)
+local function index(id, bytes, saved)
   local entry = json(bytes and bytes:match("^[^\n]+"))
   if
     entry
@@ -97,10 +96,16 @@ local function index(id)
     and type(entry.source) == "string"
     and type(entry.backend) == "string"
   then
-    entry.id = id
-    entry.saved = uv.fs_stat(path(id, ".saved")) ~= nil
+    entry.id, entry.saved = id, saved
     return entry
   end
+end
+
+local function newest_first(entries)
+  table.sort(entries, function(a, b)
+    return a.id > b.id
+  end)
+  return entries
 end
 
 function M.list()
@@ -119,13 +124,80 @@ function M.list()
     end
     local id = kind == "file" and name:match("^(%d+%-%d+%-%w+)%.jsonl$")
     if id then
-      entries[#entries + 1] = index(id)
+      local bytes = read(path(id, ".jsonl"), INDEX_BYTES)
+      local saved = uv.fs_stat(path(id, ".saved")) ~= nil
+      entries[#entries + 1] = index(id, bytes, saved)
     end
   end
-  table.sort(entries, function(a, b)
-    return a.id > b.id
+  return newest_first(entries)
+end
+
+local function read_index(dir, id, saved, done)
+  uv.fs_open(dir .. "/" .. id .. ".jsonl", "r", 384, function(_, fd)
+    if not fd then
+      return done()
+    end
+    uv.fs_read(fd, INDEX_BYTES, 0, function(_, bytes)
+      uv.fs_close(fd, function()
+        done(index(id, bytes, saved))
+      end)
+    end)
   end)
-  return entries
+end
+
+local function index_paths(scan)
+  local ids, saved = {}, {}
+  while true do
+    local name, kind = uv.fs_scandir_next(scan)
+    if not name then
+      return ids, saved
+    end
+    if kind == "file" then
+      local id, extension = name:match("^(%d+%-%d+%-%w+)%.(%w+)$")
+      if extension == "jsonl" then
+        ids[#ids + 1] = id
+      elseif extension == "saved" then
+        saved[id] = true
+      end
+    end
+  end
+end
+
+local function read_records(dir, ids, saved, done)
+  local entries, next_index, remaining = {}, 1, #ids
+  if remaining == 0 then
+    return done(entries)
+  end
+  local function next_record()
+    local id = ids[next_index]
+    next_index = next_index + 1
+    if id then
+      read_index(dir, id, saved[id] == true, function(entry)
+        entries[#entries + 1] = entry
+        remaining = remaining - 1
+        if remaining == 0 then
+          done(newest_first(entries))
+        else
+          next_record()
+        end
+      end)
+    end
+  end
+  for _ = 1, math.min(16, remaining) do
+    next_record()
+  end
+end
+
+---Read the searchable index without blocking the editor on file I/O.
+function M.list_async(done)
+  local dir = directory()
+  uv.fs_scandir(dir, function(err, scan)
+    if not scan then
+      return done({}, err and not err:match("^ENOENT:") and err or nil)
+    end
+    local ids, saved = index_paths(scan)
+    read_records(dir, ids, saved, done)
+  end)
 end
 
 function M.read(id)

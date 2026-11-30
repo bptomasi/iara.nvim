@@ -24,14 +24,17 @@ end
 ---Open `source` as main.lua in a new project with `cmd` as lua_ls.
 local function open_lua(cmd, source)
   local dir = helpers.temp_dir()
-  helpers.write_file(dir .. "/main.lua", source)
+  local path = dir .. "/main.lua"
+  helpers.write_file(dir .. "/.luarc.json", "{}\n")
+  helpers.write_file(path, source)
   local personal = personal_with(cmd)
   editor = editor_fixture.start(
     vim.tbl_extend("force", env, { IARA_PERSONAL = personal }),
     dir
   )
-  editor:lua("vim.cmd.edit(...)", { dir .. "/main.lua" })
+  editor:lua("vim.cmd.edit(...)", { path })
   eq(editor:wait(ATTACHED, 60000), true)
+  return path
 end
 
 ---Type `text` one key at a time, as a person would, in Insert mode.
@@ -86,14 +89,20 @@ T["real lua_ls completes while typing and finds definitions"] = function()
     MiniTest.skip("IARA_TEST_LUA_LS does not name a lua-language-server")
   end
   local source = "local function iara_target(value)\n"
-    .. "  return value\nend\n\niara_target(1)\n"
-  open_lua({ server }, source)
+    .. "  return value\nend\n\niara_target(1)\nlocal result = \n"
+  local path = open_lua({ server }, source)
   editor:lua("vim.api.nvim_win_set_cursor(0, { 5, 0 })")
   editor:input("gd")
-  eq(editor:wait("return vim.api.nvim_win_get_cursor(0)[1] == 1", 30000), true)
-  editor:input("G")
-  editor:input("o")
+  local at_definition = "return vim.api.nvim_win_get_cursor(0)[1] == 1"
+    .. " and vim.api.nvim_buf_get_name(0) == %q"
+  eq(editor:wait(at_definition:format(path), 30000), true)
+  editor:lua("vim.api.nvim_win_set_cursor(0, { 6, 0 })")
+  editor:input("A")
+  eq(editor:wait("return vim.fn.mode() == 'i'"), true)
   type_slowly("vim.api.nvim_buf_get_li")
+  local typed =
+    "return vim.fn.getline(6) == 'local result = vim.api.nvim_buf_get_li'"
+  eq(editor:wait(typed), true)
   eq(editor:wait(CMP_VISIBLE, 30000), true)
   -- lua_ls labels carry the signature: "nvim_buf_get_lines(buf, ...)".
   local found = editor:wait(
@@ -106,7 +115,7 @@ T["real lua_ls completes while typing and finds definitions"] = function()
   eq(found, true)
   editor:input("<CR>")
   local accepted = "return vim.startswith(vim.fn.getline('.'),"
-    .. " 'vim.api.nvim_buf_get_lines')"
+    .. " 'local result = vim.api.nvim_buf_get_lines')"
   eq(editor:wait(accepted), true)
 end
 

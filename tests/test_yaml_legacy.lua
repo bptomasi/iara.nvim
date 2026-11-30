@@ -288,4 +288,12 @@ T["releases a buffer whose filetype changes away from YAML"] = function()
   eq(editor:lua(HANDLERS).IaraYamlLegacy, nil)
 end
 
+T["decodes YAML-only escapes and folded key lines"] = function()
+  local scalar = require("iara.features.structured.yaml_scalar")
+  eq(scalar.decode([["weird\x21"]], "double_quote_scalar"), "weird!")
+  eq(scalar.decode([["wide\U0001F604"]], "double_quote_scalar"), "wide😄")
+  eq(scalar.decode("'one\n two''s'", "single_quote_scalar"), "one two's")
+  eq(scalar.decode([["\uD800"]], "double_quote_scalar"), nil)
+end
+
 return T

@@ -72,6 +72,9 @@ local function items(popup, handlers)
   if handlers.answer(popup) then
     result[#result + 1] = { "Copy latest answer", handlers.copy }
   end
+  if popup.state == "running" then
+    result[#result + 1] = { "Cancel the answer", handlers.cancel }
+  end
   result[#result + 1] = {
     popup.expanded and "Collapse excerpt" or "Show full excerpt",
     handlers.excerpt,

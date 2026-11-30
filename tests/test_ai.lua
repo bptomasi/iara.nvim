@@ -426,26 +426,13 @@ T["reports a command without a backend and ignores it"] = function()
   match(run("return table.concat(_G.messages, '\\n')"), "argv needs backend")
 end
 
-T["Ctrl-c cancels the answer and stops the process"] = function()
+T["Ctrl-c closes the popup and releases the running request"] = function()
   local log = start()
   run("vim.env.FAKE_MODE = 'hang'")
   ask_lines("Explain")
   local pid = tonumber(wait_file(log .. ".pid"))
   eq(vim.uv.kill(pid, 0), 0)
   child.type_keys("<C-c>")
-  eq(run("return wait_status(1, 'cancelled')"), "cancelled")
-  match(run("return title()"), "cancelled")
-  match(run("return conversation_text()"), "Cancelled%.$")
-  eq(vim.uv.kill(pid, 0) == 0, false)
-  eq(run("return require('iara.core.proc').active_count('iara-ai')"), 0)
-end
-
-T["Escape closes the popup and releases the running request"] = function()
-  local log = start()
-  run("vim.env.FAKE_MODE = 'hang'")
-  ask_lines("Explain")
-  local pid = tonumber(wait_file(log .. ".pid"))
-  child.type_keys("<Esc>")
   vim.wait(5000, function()
     return vim.uv.kill(pid, 0) ~= 0
   end, 20)
@@ -571,7 +558,7 @@ T["captures charwise and blockwise selections exactly"] = function()
   match(stdin, "```lua\nM%.add\n```")
   eq(run("return wait_status(1, 'done')"), "done")
   match(run("return conversation_text()"), "plain answer")
-  child.type_keys("<Esc>")
+  child.type_keys("<C-c>")
   vim.fn.delete(log .. ".stdin")
   child.type_keys("2G0<C-v>j$", " ai", "Q2<CR>")
   stdin = wait_file(log .. ".stdin")
@@ -638,7 +625,7 @@ T["draws one straight frame split by the question"] = function()
   eq(frame, { "┌", "├", "└" })
   local screen = table.concat(lines, "\n")
   match(screen, "┌─ Ask Codex  sample%.lua:2%-3 ")
-  match(screen, "⏎ ask · %^g actions · %^l session · Esc close")
+  match(screen, "⏎ ask · Esc normal · %^c close · %^g actions")
   match(screen, "┬─ Session")
   match(screen, "✓ 1%. Explain")
   match(screen, "│ ❯ ")
@@ -716,6 +703,61 @@ local function question()
     return table.concat(vim.api.nvim_buf_get_lines(
       ai.current().input_buf, 0, -1, false), "\n")
   ]])
+end
+
+T["Escape keeps the question open in Normal mode"] = function()
+  start()
+  child.type_keys("2GVj", " ai", "keep the draft", "<Esc>", "<Esc>")
+  eq(run("return vim.fn.mode()"), "n")
+  eq(child.api.nvim_get_current_win(), run("return ai.current().input_win"))
+  eq(question(), "keep the draft")
+  child.type_keys("0v", "<Esc>")
+  eq(run("return vim.fn.mode()"), "n")
+  eq(question(), "keep the draft")
+  child.type_keys("A", " and keep typing", "<Esc>")
+  eq(question(), "keep the draft and keep typing")
+  child.type_keys("q")
+  eq(run("return ai.current()"), vim.NIL)
+end
+
+T["the actions menu cancels a request and keeps the popup open"] = function()
+  local log = start()
+  run("vim.env.FAKE_MODE = 'hang'")
+  ask_lines("Explain")
+  local pid = tonumber(wait_file(log .. ".pid"))
+  child.type_keys("<Esc>")
+  eq(run("return wait_status(1, 'running')"), "running")
+  eq(vim.uv.kill(pid, 0), 0)
+  choose_action("Cancel the answer")
+  eq(run("return wait_status(1, 'cancelled')"), "cancelled")
+  match(run("return title()"), "cancelled")
+  match(run("return conversation_text()"), "Cancelled%.$")
+  eq(vim.uv.kill(pid, 0) == 0, false)
+  eq(run("return require('iara.core.proc').active_count('iara-ai')"), 0)
+end
+
+T["quit closes the whole workspace from any Ask AI pane"] = function()
+  start()
+  local editor = child.api.nvim_get_current_win()
+  for index, keys in ipairs({ {}, { "<Tab>" }, { "<C-l>", "<Esc>" } }) do
+    child.o.columns = 86
+    child.type_keys("2GVj", " ai", "keep the draft", "<Esc>")
+    run([[vim.o.columns = 120; vim.api.nvim_exec_autocmds("VimResized", {})]])
+    if #keys > 0 then
+      child.type_keys(unpack(keys))
+    end
+    local target = run(
+      [[
+      local popup = ai.current()
+      return ({ popup.input_win, popup.win, popup.sidebar.win })[...]
+    ]],
+      index
+    )
+    eq(child.api.nvim_get_current_win(), target)
+    child.type_keys(":q<CR>")
+    eq(run("return ai.current()"), vim.NIL)
+    eq(child.api.nvim_list_wins(), { editor })
+  end
 end
 
 T["focus returns to the editor without closing the conversation"] = function()
@@ -815,7 +857,7 @@ T["history survives the popup and opens at the selected answer"] = function()
   eq(run("return wait_status(1, 'done')"), "done")
   child.type_keys("Another question", "<CR>")
   eq(run("return wait_status(2, 'done')"), "done")
-  child.type_keys("<Esc>")
+  child.type_keys("<C-c>")
   eq(
     run([[
     local history = require("iara.extras.ai.history")
@@ -872,7 +914,7 @@ T["history can be disabled and failed answers are never saved"] = function()
   ask_lines("This request fails")
   eq(run("return wait_status(1, 'failed')"), "failed")
   eq(run("return #require('iara.extras.ai.history').list()"), 0)
-  child.type_keys("<Esc>")
+  child.type_keys("<C-c>")
   run([[
     package.loaded['iara.extras.ai'] = nil
     ai = require('iara.extras.ai')

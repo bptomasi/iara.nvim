@@ -15,6 +15,7 @@
 local M = {}
 
 local uv = vim.uv
+local file_version = require("iara.core.file_version")
 local find, sub = string.find, string.sub
 
 M.READ_BYTES = 256 * 1024
@@ -27,7 +28,7 @@ local LINE_OVERHEAD = 40
 
 ---@class IaraPreviewWindow
 ---@field path string
----@field stat { size: integer, sec: integer, nsec: integer, ino: integer }
+---@field stat table The original fs_fstat for the file.
 ---@field first_row integer Zero-based line of `lines[1]`.
 ---@field lines string[] Lines, each cut at LINE_BYTES.
 ---@field cut boolean Some content was cut (line ends or window end).
@@ -49,15 +50,6 @@ local function skip_lines(data, count)
     index, found = newline, found + 1
   end
   return index, found
-end
-
-local function stat_key(stat)
-  return {
-    size = stat.size,
-    sec = stat.mtime.sec,
-    nsec = stat.mtime.nsec,
-    ino = stat.ino,
-  }
 end
 
 local function split(data, whole)
@@ -104,6 +96,9 @@ local function window_from(job, data, start, row_start)
   local first_row = job.row
   if start < row_start then
     local before = sub(data, 1, row_start - start)
+    if #before ~= row_start - start or before:sub(-1) ~= "\n" then
+      return nil
+    end
     local _, count = skip_lines(before, math.huge)
     first_row = job.row - count
     if start > 0 then
@@ -120,6 +115,19 @@ local function finish(job, err, window)
   job.on_done(err, window)
 end
 
+local function publish(job, window)
+  local changed = "file changed while reading the preview"
+  if not window then
+    return finish(job, changed)
+  end
+  uv.fs_stat(job.path, function(_, stat)
+    if not file_version.same(job.stat, stat) then
+      return finish(job, changed)
+    end
+    finish(job, nil, window)
+  end)
+end
+
 local function read_at(job, offset, on_data)
   uv.fs_read(job.fd, M.READ_BYTES, offset, function(err, data)
     if err or not data then
@@ -133,10 +141,10 @@ end
 local function read_window(job, first_chunk, row_start)
   local start = math.max(0, row_start - math.floor(M.READ_BYTES / 4))
   if start == 0 then
-    return finish(job, nil, window_from(job, first_chunk, 0, row_start))
+    return publish(job, window_from(job, first_chunk, 0, row_start))
   end
   read_at(job, start, function(data)
-    finish(job, nil, window_from(job, data, start, row_start))
+    publish(job, window_from(job, data, start, row_start))
   end)
 end
 
@@ -145,7 +153,7 @@ local function scan(job, offset, rows_before, first_chunk)
   read_at(job, offset, function(data)
     first_chunk = first_chunk or data
     if find(data, "\0", 1, true) then
-      return finish(job, nil, new_window(job, { binary = true }))
+      return publish(job, new_window(job, { binary = true }))
     end
     local position, found = skip_lines(data, job.row - rows_before)
     if position then
@@ -153,7 +161,7 @@ local function scan(job, offset, rows_before, first_chunk)
     end
     local next_offset = offset + #data
     if #data < M.READ_BYTES or next_offset >= M.SCAN_BYTES then
-      return finish(job, nil, new_window(job, { beyond = true }))
+      return publish(job, new_window(job, { beyond = true }))
     end
     scan(job, next_offset, rows_before + found, first_chunk)
   end)
@@ -174,7 +182,7 @@ function M.window(path, row, on_done)
       if not stat then
         return finish(job, stat_err)
       end
-      job.stat = stat_key(stat)
+      job.stat = stat
       scan(job, 0, 0)
     end)
   end)
@@ -243,7 +251,7 @@ end
 ---@param on_done fun(fresh: boolean)
 function M.fresh(window, on_done)
   uv.fs_stat(window.path, function(_, stat)
-    local fresh = stat ~= nil and vim.deep_equal(stat_key(stat), window.stat)
+    local fresh = file_version.same(window.stat, stat)
     on_done(fresh)
   end)
 end

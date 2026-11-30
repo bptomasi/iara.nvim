@@ -312,6 +312,31 @@ T["starts language servers with their required arguments"] = function()
   end
 end
 
+T["an async LSP root for an old buffer name is ignored"] = function()
+  local repo = editor_fixture.git_repo({ ["a.lua"] = LUA_SOURCE })
+  start_with_fake_server(repo)
+  local bufnr = edit(repo .. "/a.lua")
+  local roots = editor:lua(
+    [[
+    local buf = ...
+    local resolve, accepted = {}, {}
+    local gated = require("iara.core.lsp").gated_root_dir({
+      root_dir = function(_, done) resolve[#resolve + 1] = done end,
+    })
+    local function accept(root) accepted[#accepted + 1] = root end
+    gated(buf, accept)
+    vim.api.nvim_buf_set_name(buf, vim.fs.dirname(
+      vim.api.nvim_buf_get_name(buf)) .. "/b.lua")
+    gated(buf, accept)
+    resolve[2]("/new")
+    resolve[1]("/old")
+    return accepted
+  ]],
+    { bufnr }
+  )
+  eq(roots, { "/new" })
+end
+
 T["rust-analyzer attaches after asynchronous Cargo metadata"] = function()
   local dir = editor_fixture.git_repo({
     ["crate/Cargo.toml"] = '[package]\nname = "demo"\nversion = "0.1.0"\n',

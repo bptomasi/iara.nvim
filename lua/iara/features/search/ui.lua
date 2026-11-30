@@ -956,7 +956,11 @@ local function picker_options(state, snapshot)
   return {
     title = "Search",
     prompt = " ❯ ",
-    focus = "list",
+    focus = "input",
+    on_show = function()
+      -- Snacks queues Insert mode when entering its prompt.
+      vim.cmd.stopinsert()
+    end,
     live = true,
     search = snapshot.request.query,
     show_empty = true,

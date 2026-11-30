@@ -82,6 +82,15 @@ end
 local project = MiniTest.new_set()
 T["project policy"] = project
 
+project["personal disables do not apply to replaced list entries"] = function()
+  local dir = make_project("return { plugins = {{'project', enabled = true}} }")
+  local result = load_personal(
+    trusting(dir, "plugins = {{'personal', enabled = false}}"),
+    dir
+  )
+  eq(result.config.plugins, { { "project", enabled = true } })
+end
+
 project["is ignored unless personally trusted"] = function()
   local dir = make_project("return { features = { search = { x = 1 } } }")
   local result = load_personal("return {}", dir)

@@ -1,7 +1,10 @@
 --- Draw a clipped RGBA layer above the PDF's Kitty image.
 local ffi = require("ffi")
+local geometry = require("iara.features.pdf.geometry")
+local protocol = require("iara.features.pdf.kitty_protocol")
+local api = vim.api
 local M = {}
-local active = {}
+local active, requested = {}, {}
 local blue = string.char(70, 150, 255, 82)
 local cursor = string.char(18, 90, 220, 255)
 local loaded, zlib = pcall(ffi.load, "libz.so.1")
@@ -17,14 +20,19 @@ local function id(win)
 end
 
 local function delete(win)
-  return ("\27_Ga=d,d=I,q=2,i=%d;\27\\"):format(id(win))
+  return protocol.packet(("a=d,d=I,q=2,i=%d"):format(id(win)))
+end
+
+local function erase(win)
+  if active[win] then
+    active[win] = nil
+    protocol.send({ delete(win) })
+  end
 end
 
 function M.clear(win)
-  if active[win] then
-    active[win] = nil
-    vim.api.nvim_ui_send(delete(win))
-  end
+  requested[win] = nil
+  erase(win)
 end
 
 local function dimensions(cell, boxes)
@@ -81,23 +89,54 @@ local function packet(win, rect, boxes)
     compression
   )
   local out = {}
-  for start = 1, #payload, 4096 do
-    local last = math.min(#payload, start + 4095)
-    out[#out + 1] = "\27_G"
-      .. control
-      .. "m="
-      .. (last < #payload and 1 or 0)
-      .. ";"
-      .. payload:sub(start, last)
-      .. "\27\\"
-    control = ""
-  end
+  protocol.chunks(control, payload, out)
   return table.concat(out)
 end
 
-function M.draw(win, origin, cell, boxes)
+local function pixel_overlays(win, origin, cell, layers)
+  local result = {}
+  for _, cover in ipairs(geometry.overlays(win, layers)) do
+    local row = math.floor((cover.row - origin.row) * cell.cell_height)
+    local col = math.floor((cover.col - origin.col) * cell.cell_width)
+    result[#result + 1] = {
+      row = row,
+      col = col,
+      rows = math.floor(cover.rows * cell.cell_height),
+      cols = math.floor(cover.cols * cell.cell_width),
+    }
+  end
+  return result
+end
+
+local function exposed(win, origin, cell, boxes, layers)
+  local overlays = pixel_overlays(win, origin, cell, layers)
+  if #overlays == 0 then
+    return boxes
+  end
+  local result = {}
+  for _, box in ipairs(boxes) do
+    local area = {
+      row = box.top,
+      col = box.left,
+      rows = box.bottom - box.top,
+      cols = box.right - box.left,
+    }
+    for _, rect in ipairs(geometry.uncovered(area, overlays)) do
+      result[#result + 1] = {
+        left = rect.col,
+        right = rect.col + rect.cols,
+        top = rect.row,
+        bottom = rect.row + rect.rows,
+        caret = box.caret,
+      }
+    end
+  end
+  return result
+end
+
+local function paint(win, origin, cell, boxes)
   if #boxes == 0 then
-    return M.clear(win)
+    return erase(win)
   end
   local old = active[win]
   local signature = { row = origin.row, col = origin.col, boxes = boxes }
@@ -105,19 +144,32 @@ function M.draw(win, origin, cell, boxes)
     return
   end
   local rect = dimensions(cell, boxes)
-  local move = ("\27[%d;%dH"):format(
-    origin.row + rect.row,
-    origin.col + rect.col
-  )
+  local move = protocol.move(origin.row + rect.row, origin.col + rect.col)
   local draw = packet(win, rect, boxes)
   active[win] = signature
-  vim.api.nvim_ui_send(
-    "\27[?2026h\0277"
-      .. (old and delete(win) or "")
-      .. move
-      .. draw
-      .. "\0278\27[?2026l"
-  )
+  protocol.send({ old and delete(win) or "", move, draw })
+end
+
+function M.repaint(layers)
+  for win, item in pairs(requested) do
+    if
+      not api.nvim_win_is_valid(win)
+      or api.nvim_win_get_tabpage(win) ~= api.nvim_get_current_tabpage()
+    then
+      erase(win)
+    else
+      local origin, cell = item.origin, item.cell
+      paint(win, origin, cell, exposed(win, origin, cell, item.boxes, layers))
+    end
+  end
+end
+
+function M.draw(win, origin, cell, boxes)
+  if #boxes == 0 or origin.row == 0 or origin.col == 0 then
+    return M.clear(win)
+  end
+  requested[win] = { origin = origin, cell = cell, boxes = boxes }
+  M.repaint(geometry.layered_windows())
 end
 
 return M

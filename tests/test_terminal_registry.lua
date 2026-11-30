@@ -227,6 +227,32 @@ T["refuses new jobs while four exited records are kept"] = function()
   eq(result.created.status, "running")
 end
 
+T["refuses repeated restarts once all transcript slots are used"] = function()
+  local result = run([[
+    local record = exiting(root, 2)
+    for _ = 1, 3 do
+      assert(registry.restart(record.id))
+      wait_status(record.id, "exited")
+    end
+    local _, err = registry.restart(record.id)
+    return err.code
+  ]])
+  eq(result, "cap")
+end
+
+T["starts a quoted shell executable with spaces"] = function()
+  local result = run([[
+    local path = root.path .. "/test shell"
+    assert(vim.uv.fs_symlink("/bin/sh", path))
+    vim.o.shell = '"' .. path .. '"'
+    local record = assert(registry.create({ root = root, role = "shell" }))
+    vim.fn.chansend(record.job, "exit 0\n")
+    local exited = wait_status(record.id, "exited")
+    return { record.argv[1] == path, exited.exit_code }
+  ]])
+  eq(result, { true, 0 })
+end
+
 T["stops asynchronously and reports the exit"] = function()
   local result = run([[
     local record = sleeper(root)

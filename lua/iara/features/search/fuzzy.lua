@@ -2,21 +2,21 @@
 ---
 --- Matching is a subsequence test. Smart case applies: a query without
 --- ASCII uppercase letters matches case-insensitively; otherwise case
---- matters. Only ASCII letters fold; other bytes compare exactly.
+--- matters. Non-ASCII characters compare by their complete UTF-8 bytes.
 ---
 --- Scoring locates one match window with linear passes over the path:
 ---
 --- 1. Forward: greedily find where the query is first fully matched.
 --- 2. Backward: from that end, walk back to the latest possible start,
 ---    which tightens the window (the fzf v1 approach).
---- 3. Score: walk the window forward again, rewarding each matched byte,
+--- 3. Score: walk the window forward again, rewarding each match,
 ---    consecutive runs, and matches that start a word or path component,
 ---    and penalizing gaps.
 ---
 --- The forward pass runs on the basename first and repeats on the whole
 --- path only when the basename alone cannot match; basename windows earn
 --- a bonus. Case folding searches both cases instead of lowercasing the
---- path, so rejecting a candidate allocates nothing. Each query byte is
+--- path, so rejecting a candidate allocates nothing. Each query token is
 --- found with plain `find` calls (one per case when folding), which
 --- LuaJIT compiles; a character class pattern would abort the trace.
 --- The result is not an optimal alignment, but it costs O(path length)
@@ -58,7 +58,7 @@ local WORD_SEPARATORS = {
   [0x5F] = true, -- _
 }
 
-local byte, char, find = string.byte, string.char, string.find
+local byte, char, find, sub = string.byte, string.char, string.find, string.sub
 local hrtime = vim.uv.hrtime
 
 ---@class IaraFuzzyMatch
@@ -67,9 +67,11 @@ local hrtime = vim.uv.hrtime
 ---@field positions integer[] Zero-based byte offsets of matched bytes.
 
 ---@class IaraFuzzyQuery
----@field patterns string[] Each query byte (lowercased when folding).
+---@field patterns string[] A whole character per token.
 ---@field uppers (string|false)[] Its uppercase form when folding a letter.
----@field bytes integer[] Query bytes, lowercased when folding.
+---@field bytes integer[] First byte of each token, folded when applicable.
+---@field lengths integer[]? Bytes per token in a non-ASCII query.
+---@field multibyte boolean?
 ---@field fold boolean Case-insensitive (smart case found no uppercase).
 
 ---Fold an ASCII uppercase byte to lowercase.
@@ -80,10 +82,7 @@ local function fold_byte(value)
   return value
 end
 
----@param query string
----@return IaraFuzzyQuery
-local function compile(query)
-  local fold = not find(query, "%u")
+local function compile_ascii(query, fold)
   local patterns, uppers, bytes = {}, {}, {}
   for index = 1, #query do
     local value = byte(query, index)
@@ -96,9 +95,40 @@ local function compile(query)
   return { patterns = patterns, uppers = uppers, bytes = bytes, fold = fold }
 end
 
----First index at or after `init` of query byte `qi` in `path`, or nil.
+---@param query string
+---@return IaraFuzzyQuery
+local function compile(query)
+  local fold = not find(query, "%u")
+  if not find(query, "[\128-\255]") then
+    return compile_ascii(query, fold)
+  end
+  local patterns, uppers, bytes, lengths = {}, {}, {}, {}
+  local index = 1
+  while index <= #query do
+    local value = byte(query, index)
+    local letter = fold_byte(value)
+    local folds = fold and letter >= 0x61 and letter <= 0x7A
+    local length = value < 128 and 1 or vim.str_utf_end(query, index) + 1
+    local qi = #patterns + 1
+    patterns[qi] = folds and char(letter)
+      or query:sub(index, index + length - 1)
+    uppers[qi] = folds and char(letter - 0x20)
+    bytes[qi], lengths[qi] = folds and letter or value, length
+    index = index + length
+  end
+  return {
+    patterns = patterns,
+    uppers = uppers,
+    bytes = bytes,
+    lengths = lengths,
+    fold = fold,
+    multibyte = true,
+  }
+end
+
+---First index at or after `init` of query token `qi` in `path`, or nil.
 ---Plain finds, rather than lowercasing each path, allocate nothing.
-local function find_byte(path, compiled, qi, init)
+local function find_token(path, compiled, qi, init)
   local index = find(path, compiled.patterns[qi], init, true)
   local upper = compiled.uppers[qi]
   if not upper then
@@ -122,10 +152,25 @@ local function basename_start(path)
 end
 
 ---Last index of the greedy forward match starting at `from`, or nil.
+local function forward_multibyte(path, compiled, from)
+  local index, next_byte = nil, from
+  for qi = 1, #compiled.patterns do
+    index = find_token(path, compiled, qi, next_byte)
+    if not index then
+      return nil
+    end
+    next_byte = index + compiled.lengths[qi]
+  end
+  return index
+end
+
 local function forward_end(path, compiled, from)
+  if compiled.multibyte then
+    return forward_multibyte(path, compiled, from)
+  end
   local index = from - 1
   for qi = 1, #compiled.patterns do
-    index = find_byte(path, compiled, qi, index + 1)
+    index = find_token(path, compiled, qi, index + 1)
     if not index then
       return nil
     end
@@ -133,8 +178,35 @@ local function forward_end(path, compiled, from)
   return index
 end
 
+local function backward_multibyte(path, query, last)
+  local qi = #query.bytes
+  local next_byte = last + query.lengths[qi]
+  for index = last, 1, -1 do
+    local value = byte(path, index)
+    local first = query.fold and fold_byte(value) or value
+    local length = query.lengths[qi]
+    if
+      first == query.bytes[qi]
+      and index + length <= next_byte
+      and (
+        length == 1
+        or sub(path, index, index + length - 1) == query.patterns[qi]
+      )
+    then
+      if qi == 1 then
+        return index
+      end
+      qi, next_byte = qi - 1, index
+    end
+  end
+  error("fuzzy: backward pass lost a forward match")
+end
+
 ---Latest start index from which the query still matches up to `last`.
 local function backward_start(path, query, last)
+  if query.multibyte then
+    return backward_multibyte(path, query, last)
+  end
   local bytes, fold = query.bytes, query.fold
   local qi = #bytes
   for index = last, 1, -1 do
@@ -180,10 +252,34 @@ local function gap_score(distance)
 end
 
 ---Score the greedy match from `first`; fill `positions` when given.
+local function score_multibyte(path, compiled, first, positions)
+  local score, next_byte = 0, first
+  local count = 0
+  for qi = 1, #compiled.patterns do
+    local index = find_token(path, compiled, qi, next_byte)
+    local finish = index + compiled.lengths[qi]
+    score = score + SCORE_MATCH + boundary_bonus(path, index)
+    if qi > 1 then
+      score = score + gap_score(index - next_byte + 1)
+    end
+    if positions then
+      for position = index, finish - 1 do
+        count = count + 1
+        positions[count] = position - 1
+      end
+    end
+    next_byte = finish
+  end
+  return score
+end
+
 local function score_window(path, compiled, first, positions)
+  if compiled.multibyte then
+    return score_multibyte(path, compiled, first, positions)
+  end
   local score, previous, index = 0, nil, first - 1
   for qi = 1, #compiled.patterns do
-    index = find_byte(path, compiled, qi, index + 1)
+    index = find_token(path, compiled, qi, index + 1)
     score = score + SCORE_MATCH + boundary_bonus(path, index)
     if previous then
       score = score + gap_score(index - previous)

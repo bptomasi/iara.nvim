@@ -118,17 +118,11 @@ local function validate_spec(spec)
   check(spec.env == nil or is_string_map(spec.env), "env: string map")
 end
 
----Argv of the configured shell, split like `:terminal` does, so the
----native successful-exit handler recognizes it as the unadorned shell.
-local function shell_argv()
-  return vim.split(vim.o.shell, "%s+", { trimempty = true })
-end
-
 local function default_argv(spec)
   if spec.role == "agent" then
     return { spec.name }
   end
-  return shell_argv()
+  return require("iara.features.terminal.shell").argv(vim.o.shell)
 end
 
 ---@return string|nil cwd Normalized launch directory.
@@ -177,9 +171,9 @@ end
 
 ---Refuse work that would exceed a cap; nothing is ever evicted.
 ---@param running_slot boolean The action adds a running job.
----@param retained_slot boolean The action adds a retained transcript.
+---@param retained_slots integer New transcripts or future exits.
 ---@return IaraError|nil
-local function check_caps(running_slot, retained_slot)
+local function check_caps(running_slot, retained_slots)
   local limits = M.LIMITS
   if running_slot and count_running() >= limits.running then
     return failure(
@@ -187,10 +181,11 @@ local function check_caps(running_slot, retained_slot)
       ("%d terminals are running; stop one first"):format(limits.running)
     )
   end
-  if retained_slot and count_retained() >= limits.retained then
+  if count_retained() + retained_slots > limits.retained then
     return failure(
       "cap",
-      ("%d exited terminals are kept; dispose one first"):format(
+      ("need %d free transcript slots (cap %d); dispose a session"):format(
+        retained_slots,
         limits.retained
       )
     )
@@ -277,7 +272,7 @@ local function start_job(record, bufnr)
   local ok, job = pcall(vim.api.nvim_buf_call, bufnr, function()
     return vim.fn.jobstart(record.argv, opts)
   end)
-  local program = record.argv[1]
+  local program = record.argv[1] or "shell"
   if not ok then
     return nil, failure("spawn", ("cannot start %s: %s"):format(program, job))
   end
@@ -431,7 +426,7 @@ function M.create(spec)
   end
   local cwd, err = preflight(spec.cwd or spec.root.path)
   -- Every new job ends as a retained record, so both caps apply.
-  err = err or check_caps(true, true)
+  err = err or check_caps(true, 1)
   if err then
     return nil, err
   end
@@ -496,12 +491,13 @@ function M.stop(id)
 end
 
 ---Caps for a restart: a running record keeps its slot but adds a
----transcript; a finished one needs a slot and turns into a transcript.
+---transcript; a finished one turns into a transcript and needs capacity
+---for the next exit. Concurrent natural exits always keep their output.
 local function restart_caps(record)
   if RUNNING[record.status] then
-    return check_caps(false, true)
+    return check_caps(false, 2)
   end
-  return check_caps(true, false)
+  return check_caps(true, 1)
 end
 
 ---New generation and buffer; the old transcript stays until disposal.
