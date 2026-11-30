@@ -11,7 +11,9 @@ and Claude Code are optional.
 Requires Linux, Neovim 0.12.3 or newer, Git 2.19 or newer, GNU Make,
 `curl`, `tar`, `rg`, and a C compiler. Use a Nerd Font for the UI icons.
 
-From this checkout:
+Download and extract **Source code (tar.gz)** from
+[Releases](https://github.com/bptomasi/iara.nvim/releases), or clone the
+repository. From the resulting directory:
 
 ```sh
 make install

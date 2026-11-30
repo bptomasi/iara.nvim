@@ -52,7 +52,9 @@ extras are shared across Iara releases for the same profile.
 
 ## Installation
 
-Clone the repository, then run the bootstrap with absolute paths:
+Extract a source archive from
+[Releases](https://github.com/bptomasi/iara.nvim/releases) or clone the
+repository, then run the bootstrap with absolute paths:
 
 ```sh
 NVIM_APPNAME=iara nvim -l /abs/path/to/iara/scripts/bootstrap.lua \
@@ -971,6 +973,18 @@ starts it first.
 
 Set `IARA_TEST_LUA_LS` to a `lua-language-server` executable to run the
 optional LuaLS integration test.
+
+### Publishing a version
+
+Create an annotated `vMAJOR.MINOR.PATCH` tag on the commit to release.
+Push the tag to GitHub to run the CI matrix and publish the release
+with generated notes. GitHub provides ZIP and tar.gz source downloads
+for the tag.
+
+```sh
+git tag -a v1.0.1 -m 'Iara v1.0.1'
+git push origin refs/tags/v1.0.1
+```
 
 ### Make targets
 
