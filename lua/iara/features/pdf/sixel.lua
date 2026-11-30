@@ -303,17 +303,19 @@ local function erase_scrollbar(out, region)
   )
 end
 
+local function same_area(old, now)
+  return old
+    and now
+    and old.row == now.row
+    and old.col == now.col
+    and old.width == now.width
+    and old.height == now.height
+    and old.buf == now.buf
+end
+
 local function needs_clear(regions)
   for win, old in pairs(previous) do
-    local now = regions[win]
-    if
-      not now
-      or old.row ~= now.row
-      or old.col ~= now.col
-      or old.width ~= now.width
-      or old.height ~= now.height
-      or old.buf ~= now.buf
-    then
+    if not same_area(old, regions[win]) then
       return true
     end
   end
@@ -395,6 +397,7 @@ local function keep_previous_frame(region, before)
   if region.waiting and before and not before.preview then
     region.document = before.document
     region.slices = before.slices
+    region.marked = before.marked
   end
 end
 
@@ -448,7 +451,6 @@ local function survey_overlays()
 end
 
 local function update_region(out, win, region, before, repair)
-  keep_previous_frame(region, before)
   local same = same_slices(before, region)
   local repaint = repair or not same
   local old_bar = before and before.bar
@@ -512,7 +514,6 @@ local function update_covered(out, region, before, damaged)
     region.slices = before.slices
     return false
   end
-  keep_previous_frame(region, before)
   paint_exposed(out, region)
   return true
 end
@@ -566,6 +567,14 @@ end
 local function paint(damaged)
   survey_overlays()
   local regions = collect()
+  -- A disappearing preview may force a grid clear while the document's
+  -- replacement tiles are still loading. Keep the old frame for stable panes.
+  for win, region in pairs(regions) do
+    local before = previous[win]
+    if same_area(before, region) then
+      keep_previous_frame(region, before)
+    end
+  end
   sync_start_cover(regions)
   -- The old image cells may now contain editor text or window chrome.
   local old = previous

@@ -9,6 +9,9 @@ return {
   IaraAskError = { fg = "@error", bg = "@mantle" },
   IaraAskSection = { fg = "@tide", bold = true },
   IaraAskExcerpt = { fg = "@fg_strong", bg = "@cursorline" },
+  IaraAskSidebar = { fg = "@fg_strong", bg = "@overlay" },
+  IaraAskSidebarSource = { fg = "@fg_strong", bold = true },
+  IaraAskSidebarDone = { fg = "@ok" },
   IaraAskQuestion = { fg = "@accent", bold = true },
   IaraAskPrompt = { fg = "@accent", bg = "@mantle", bold = true },
 }

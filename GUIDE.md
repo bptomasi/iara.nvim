@@ -514,8 +514,14 @@ cancels an answer in progress. `Ctrl-g` opens the action menu for
 code or PDF text. Pick a suggested question to edit it before sending,
 reuse the last question, copy the answer or conversation, or switch
 between Codex and Claude. `Esc` closes the popup from either pane.
-Drag the top border with the left mouse button to move both panes
-together. `Tab` switches between the panes, `i` edits the question,
+In a wide terminal, the session sidebar shows the source, quick actions
+and the status of each question. `Ctrl-l` focuses it. Click or press
+`Enter` on a question to jump to it, `e` to reuse it, or `y` to copy its
+answer. In a narrow terminal, `Ctrl-l` opens the session menu.
+Pause auto-scroll from the sidebar or action menu to read an earlier
+answer while a new one streams.
+Drag the top border with the left mouse button to move the workspace.
+`Tab` switches between the conversation and input, `i` edits the question,
 `y` copies the answer, `o` shows the whole excerpt and `q` also closes
 in Normal mode. Each follow-up sends the excerpt and earlier answers.
 

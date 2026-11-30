@@ -44,6 +44,11 @@ local function items(popup, handlers)
     popup.expanded and "Collapse excerpt" or "Show full excerpt",
     handlers.excerpt,
   }
+  result[#result + 1] = {
+    popup.autoscroll and "Pause auto-scroll" or "Resume auto-scroll",
+    handlers.follow,
+  }
+  result[#result + 1] = { "Session and history", handlers.session }
   if popup.resolve_backend then
     local codex = popup.conversation.backend == "codex"
     result[#result + 1] = {

@@ -239,12 +239,20 @@ local function embedded_positions()
   ]])
 end
 
+local function embedded_sidebar()
+  return embedded:lua([[
+    local win = _G.popup.sidebar.win
+    local config = vim.api.nvim_win_get_config(win)
+    return { config.row, config.col }
+  ]])
+end
+
 local function send_mouse(action, row, col)
   embedded:request("nvim_input_mouse", { "left", action, "", 0, row, col })
   vim.wait(50)
 end
 
-T["dragging the title moves both panes and keeps focus"] = function()
+local function open_embedded_session()
   embedded = require("ui_child").start(120, 35)
   embedded:lua([[
       vim.o.mouse = "a"
@@ -256,11 +264,17 @@ T["dragging the title moves both panes and keeps focus"] = function()
         filetype = "lua",
       })
     ]])
+end
+
+T["dragging the title moves the conversation, input and sidebar"] = function()
+  open_embedded_session()
   local top, left, input = unpack(embedded_positions())
+  local side_top, side_left = unpack(embedded_sidebar())
   send_mouse("press", top, left + 5)
   send_mouse("drag", top + 3, left + 12)
   send_mouse("release", top + 3, left + 12)
   eq(embedded_positions(), { top + 3, left + 7, input + 3, left + 7 })
+  eq(embedded_sidebar(), { side_top + 3, side_left + 7 })
   eq(
     embedded:lua([[
       return vim.api.nvim_get_current_win() == _G.popup.input_win
@@ -272,6 +286,34 @@ T["dragging the title moves both panes and keeps focus"] = function()
   send_mouse("drag", 0, 0)
   send_mouse("release", 0, 0)
   eq(embedded_positions(), { 0, 0, input - top, 0 })
+end
+
+T["clicking a question in the sidebar jumps to the conversation"] = function()
+  open_embedded_session()
+  local row, col = unpack(embedded:lua([[
+    local popup = _G.popup
+    popup.conversation.turns[1] = {
+      backend = 'codex', status = 'done', question = 'A question',
+      answer = 'An answer',
+    }
+    require('iara.extras.ai.popup').render(popup)
+    local where = vim.api.nvim_win_get_config(popup.sidebar.win)
+    for index, item in ipairs(popup.sidebar.rows) do
+      if item.turn == 1 then
+        return { where.row + index, where.col + 4 }
+      end
+    end
+  ]]))
+  send_mouse("press", row, col)
+  send_mouse("release", row, col)
+  eq(
+    embedded:lua([[
+    local popup = _G.popup
+    return vim.api.nvim_get_current_win() == popup.win
+      and vim.api.nvim_win_get_cursor(popup.win)[1] == popup.turn_rows[1]
+  ]]),
+    true
+  )
 end
 
 T["streams a Claude answer from a read-only one-shot run"] = function()
@@ -594,10 +636,9 @@ T["draws one straight frame split by the question"] = function()
   eq(frame, { "┌", "├", "└" })
   local screen = table.concat(lines, "\n")
   match(screen, "┌─ Ask Codex  sample%.lua:2%-3 ")
-  match(
-    screen,
-    "⏎ ask · %^j newline · %^c cancel · %^g actions · Esc close"
-  )
+  match(screen, "⏎ ask · %^g actions · %^l session · Esc close")
+  match(screen, "┌─ Session")
+  match(screen, "✓ 1%. Explain")
   match(screen, "│ ❯ ")
 end
 
@@ -645,6 +686,72 @@ local function question()
     return table.concat(vim.api.nvim_buf_get_lines(
       ai.current().input_buf, 0, -1, false), "\n")
   ]])
+end
+
+local function select_turn(index)
+  child.type_keys("<C-l>")
+  run(
+    [[
+    local side = ai.current().sidebar
+    assert(vim.api.nvim_get_current_win() == side.win)
+    for row, item in ipairs(side.rows) do
+      if item.turn == ... then
+        vim.api.nvim_win_set_cursor(side.win, { row, 0 })
+        return
+      end
+    end
+    error("question missing from the sidebar")
+  ]],
+    index
+  )
+end
+
+T["session sidebar can jump to, copy and reuse an earlier turn"] = function()
+  start()
+  child.o.columns = 120
+  run("vim.env.FAKE_MODE = 'plain'")
+  ask_lines("First question")
+  eq(run("return wait_status(1, 'done')"), "done")
+  run("vim.env.FAKE_MODE = nil")
+  child.type_keys("Second question", "<CR>")
+  eq(run("return wait_status(2, 'done')"), "done")
+  select_turn(1)
+  child.type_keys("y", "<CR>")
+  eq(run("return _G.copied['+']"), { "plain answer", "" })
+  eq(
+    run([[
+    local popup = ai.current()
+    return vim.api.nvim_get_current_win() == popup.win
+      and vim.api.nvim_win_get_cursor(popup.win)[1] == popup.turn_rows[1]
+  ]]),
+    true
+  )
+  select_turn(1)
+  child.type_keys("e")
+  eq(question(), "First question")
+end
+
+T["session sidebar adapts without losing the draft"] = function()
+  start()
+  child.o.columns = 120
+  child.type_keys("2GVj", " ai", "keep this draft")
+  run([[vim.o.columns = 86; vim.api.nvim_exec_autocmds("VimResized", {})]])
+  eq(run("return ai.current().sidebar.visible"), false)
+  run([[
+    vim.ui.select = function(items, opts, choose)
+      assert(opts.prompt:find("Session", 1, true))
+      for _, item in ipairs(items) do
+        if opts.format_item(item) == "Pause auto-scroll" then
+          return choose(item)
+        end
+      end
+    end
+  ]])
+  child.type_keys("<C-l>")
+  eq(run("return ai.current().autoscroll"), false)
+  run([[vim.o.columns = 120; vim.api.nvim_exec_autocmds("VimResized", {})]])
+  eq(run("return ai.current().sidebar.visible"), true)
+  eq(question(), "keep this draft")
 end
 
 T["code actions draft, switch providers, reuse and copy"] = function()

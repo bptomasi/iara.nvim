@@ -956,11 +956,12 @@ local function uncovered_windows(windows, overlays)
 end
 
 local function hides_document(view, win, config)
-  if not config.focusable or config.hide or win == view.selection_menu then
-    return false
-  end
-  -- Sixel tracks covered cells itself and keeps the rest of the frame.
-  return not (view.virtual and view.ask_windows and next(view.ask_windows))
+  -- Sixel clips every float at composition time. Keeping the pictures
+  -- registered also keeps the exact frame available when it is exposed.
+  return not view.virtual
+    and config.focusable
+    and not config.hide
+    and win ~= view.selection_menu
 end
 
 local function visible_windows(view)
@@ -1848,11 +1849,7 @@ local function ask_selection(view, win, selection)
       return vim.notify(err, vim.log.levels.WARN)
     end
     if text and text:find("%S") then
-      local popup =
-        ai.ask_pdf(view.buf, vim.fs.basename(view.path), text, first, last)
-      if popup then
-        view.ask_windows = { [popup.win] = true, [popup.input_win] = true }
-      end
+      ai.ask_pdf(view.buf, vim.fs.basename(view.path), text, first, last)
     end
   end, ai.PDF_SELECTION_LIMIT)
 end
@@ -2009,9 +2006,6 @@ local function watch_buffer(view)
 end
 
 local function close_pane(view, win)
-  if view.ask_windows then
-    view.ask_windows[win] = nil
-  end
   end_selection(view, win)
   view.monochrome[win] = nil
   local pane = view.panes[win]

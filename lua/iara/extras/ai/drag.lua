@@ -1,4 +1,4 @@
----Mouse movement for the two-window Ask AI popup.
+---Mouse movement for the Ask AI workspace.
 local api = vim.api
 local M = {}
 
@@ -16,7 +16,7 @@ local function grip_at(popup, mouse)
   return {
     offset = input.row - top.row,
     grab = col - top.col,
-    width = top.width + 2,
+    width = popup.footprint,
     height = input.row - top.row + input.height + 1,
   }
 end
@@ -35,6 +35,16 @@ local function move(popup, grip, mouse)
   local rows = vim.o.lines - vim.o.cmdheight
   local row = clamp(mouse.screenrow - 1, rows - grip.height)
   local col = clamp(mouse.screencol - 1 - grip.grab, vim.o.columns - grip.width)
+  popup.anchor = { row = row, col = col }
+  local side = popup.sidebar
+  if side.visible and api.nvim_win_is_valid(side.win) then
+    local width = api.nvim_win_get_width(popup.win)
+    api.nvim_win_set_config(side.win, {
+      relative = "editor",
+      row = row,
+      col = col + width + 4,
+    })
+  end
   api.nvim_win_set_config(
     popup.win,
     { relative = "editor", row = row, col = col }
@@ -55,14 +65,13 @@ local function map(buf, key, on_event)
   end, { buffer = buf, expr = true, nowait = true })
 end
 
----Drag both windows from the top border. Other clicks keep their
----native behavior, including positioning the cursor in the question.
+---Drag the workspace by its title and route clicks on sidebar entries.
 ---@param popup IaraAiPopup
-function M.setup(popup)
+function M.setup(popup, on_click)
   local grip
   local function press(mouse)
     grip = grip_at(popup, mouse)
-    return grip ~= nil
+    return grip ~= nil or on_click(popup, mouse)
   end
   local function drag(mouse)
     local held = grip
@@ -79,7 +88,7 @@ function M.setup(popup)
     grip = nil
     return held ~= nil
   end
-  for _, buf in ipairs({ popup.buf, popup.input_buf }) do
+  for _, buf in ipairs({ popup.buf, popup.input_buf, popup.sidebar.buf }) do
     for _, prefix in ipairs(CLICK_PREFIXES) do
       map(buf, prefix .. "Mouse>", press)
       map(buf, prefix .. "Drag>", drag)

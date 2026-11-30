@@ -872,6 +872,28 @@ local function wait_marks(count)
   )
 end
 
+graphical["Sixel keeps the document behind picker windows"] = function()
+  selection_controls()
+  local frame = drawings()
+  child.lua([[
+    _G.picker_windows = {}
+    for _, col in ipairs({ 2, 22, 42 }) do
+      local buf = vim.api.nvim_create_buf(false, true)
+      local win = vim.api.nvim_open_win(buf, true, {
+        relative = "editor", row = 2, col = col, width = 18, height = 5,
+      })
+      table.insert(_G.picker_windows, win)
+    end
+  ]])
+  eq(drawings(), frame)
+  child.lua([[
+    for _, win in ipairs(_G.picker_windows) do
+      vim.api.nvim_win_close(win, true)
+    end
+  ]])
+  eq(drawings(), frame)
+end
+
 graphical["PDF selection follows lines and survives zoom"] = function()
   selection_controls()
   child.type_keys("v")
@@ -1359,6 +1381,53 @@ T["Sixel keeps the frame while the next page is pending"] = function()
   eq(child.lua_get("_G.frames"), 1)
   child.lua("_G.complete()")
   eq(child.lua_get("_G.frames"), 2)
+end
+
+local function mock_pending_replacement()
+  child.lua([[
+    local api = vim.api
+    local win = api.nvim_get_current_win()
+    local bands = vim.fn['repeat']({ '#0!40~' }, 3)
+    local frame = {
+      height = 18, raster = { width = 40, height = 18,
+        palette = '#0;2;100;100;100', bands = bands },
+    }
+    package.loaded['iara.features.pdf.sixel_cache'] = {
+      want = function() end, drop = function() end,
+      hold = function() end, release = function() end,
+      prepare = function(path)
+        return path == 'pending' and { height = 18 } or frame
+      end,
+    }
+    package.loaded['image/utils/term'] = {
+      get_size = function() return { cell_width = 10, cell_height = 18 } end,
+    }
+    api.nvim_ui_send = function(bytes) _G.last_frame = bytes end
+    api.nvim_set_decoration_provider = function() end
+    local sixel = require('iara.features.pdf.sixel')
+    local rect = { x = 1, y = 0, width = 4, height = 1 }
+    local previous = sixel.picture('previous', win, 1, rect)
+    local buf = api.nvim_create_buf(false, true)
+    local preview = api.nvim_open_win(buf, false, { relative = 'editor',
+      row = 4, col = 55, width = 12, height = 4, style = 'minimal' })
+    local thumb = sixel.picture('preview', preview, buf,
+      vim.tbl_extend('force', rect, { preview = true }))
+    _G.dismiss_preview = function()
+      _G.last_frame = nil
+      previous.clear()
+      sixel.picture('pending', win, 1, rect)
+      thumb.clear()
+      api.nvim_win_close(preview, true)
+    end
+  ]])
+end
+
+T["closing a preview restores the document during a render"] = function()
+  mock_pending_replacement()
+  child.lua("_G.dismiss_preview()")
+  local bytes = child.lua_get("_G.last_frame")
+  eq(type(bytes), "string")
+  eq(bytes:find('\27[2;2H\27P0;1;0q"1;1;40;18', 1, true) ~= nil, true)
 end
 
 T["Sixel clears the terminal grid before painting after a split"] = function()
