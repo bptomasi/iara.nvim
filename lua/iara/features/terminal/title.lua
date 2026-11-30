@@ -29,8 +29,7 @@ end
 
 ---Program of a terminal buffer not owned by Iara, from its
 ---`term://{cwd}//{pid}:{cmd}` name.
-local function native_program(bufnr)
-  local name = vim.api.nvim_buf_get_name(bufnr)
+local function native_program(name)
   local command = name:match("^term://.-//%d+:(.*)$") or ""
   return program(vim.split(command, "%s+", { trimempty = true })[1])
 end
@@ -94,11 +93,12 @@ function M.describe(bufnr)
   end
   local record = record_for(bufnr)
   if not record then
-    local running = vim.fn.jobwait({ vim.bo[bufnr].channel }, 0)[1] == -1
     local name = vim.api.nvim_buf_get_name(bufnr)
+    local shell = native_program(name)
+    local running = vim.fn.jobwait({ vim.bo[bufnr].channel }, 0)[1] == -1
     return {
       kind = "terminal",
-      title = "Terminal · " .. native_program(bufnr),
+      title = shell ~= "" and "Terminal · " .. shell or "Terminal",
       state = running and "running" or "exited",
       cwd = name:match("^term://(.-)//%d+:"),
     }

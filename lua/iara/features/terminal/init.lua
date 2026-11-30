@@ -54,12 +54,13 @@ local function record_for_buffer(bufnr)
 end
 
 ---Enter terminal input once the current action has finished, unless a
----newer action started or the panel lost focus meanwhile.
-local function enter_input(win)
+---newer action started or focus moved away from the terminal buffer.
+local function enter_input(win, bufnr)
   local generation = action_generation
   vim.schedule(function()
     local current = generation == action_generation
       and vim.api.nvim_get_current_win() == win
+      and vim.api.nvim_get_current_buf() == bufnr
     if current then
       vim.cmd.startinsert()
     end
@@ -100,7 +101,7 @@ local function present(record, position)
   -- yet") would stay under the terminal that now exists.
   vim.api.nvim_echo({ { "" } }, false, {})
   if record.status == "running" then
-    enter_input(win)
+    enter_input(win, record.bufnr)
   end
   return true
 end
@@ -212,25 +213,91 @@ local function describe(record)
     local code = record.exit_code and (" " .. record.exit_code) or ""
     text = ("%s [%s%s]"):format(text, record.status, code)
   end
-  return ("%s  %s"):format(text, vim.fn.fnamemodify(record.root_path, ":~"))
+  if record.root_path then
+    local path = vim.fn.fnamemodify(record.root_path, ":~")
+    return ("%s  %s"):format(text, vim.fn.strtrans(path))
+  end
+  return text
+end
+
+local function is_terminal(bufnr)
+  return vim.api.nvim_buf_is_loaded(bufnr)
+    and vim.bo[bufnr].buftype == "terminal"
+end
+
+local function terminal_choices()
+  local choices, owned = {}, {}
+  for _, record in ipairs(registry.list()) do
+    if record.bufnr and is_terminal(record.bufnr) then
+      owned[record.bufnr] = true
+      choices[#choices + 1] = record
+    end
+  end
+  for _, bufnr in ipairs(vim.api.nvim_list_bufs()) do
+    if not owned[bufnr] and is_terminal(bufnr) then
+      local info = title.describe(bufnr)
+      choices[#choices + 1] = {
+        bufnr = bufnr,
+        label = ("%s #%d"):format(vim.fn.strtrans(info.title), bufnr),
+        status = info.state,
+        root_path = info.cwd,
+      }
+    end
+  end
+  return choices
+end
+
+local function native_window(bufnr)
+  local tab = vim.api.nvim_get_current_tabpage()
+  local other
+  for _, win in ipairs(vim.fn.win_findbuf(bufnr)) do
+    if not vim.api.nvim_win_get_config(win).hide then
+      if vim.api.nvim_win_get_tabpage(win) == tab then
+        return win
+      end
+      other = other or win
+    end
+  end
+  return other
+end
+
+local function show_native(bufnr)
+  local ok, win = pcall(function()
+    local existing = native_window(bufnr)
+    if existing then
+      vim.api.nvim_set_current_win(existing)
+      return existing
+    end
+    return vim.api.nvim_open_win(bufnr, true, { split = "below", win = -1 })
+  end)
+  if not ok then
+    return notify("cannot show the terminal: " .. win)
+  end
+  local info = title.describe(bufnr)
+  if info and info.state == "running" then
+    enter_input(win, bufnr)
+  end
 end
 
 local function show_choice(choice, generation)
   if not choice or generation ~= action_generation then
     return
   end
-  local record = registry.get(choice.id)
-  if not record or not record.bufnr then
-    notify("the chosen terminal no longer exists", vim.log.levels.WARN)
-    return
+  if choice.id then
+    local record = registry.get(choice.id)
+    if record and record.bufnr and is_terminal(record.bufnr) then
+      return present(record)
+    end
+  elseif is_terminal(choice.bufnr) then
+    return show_native(choice.bufnr)
   end
-  present(record)
+  notify("the chosen terminal no longer exists", vim.log.levels.WARN)
 end
 
----Space tl: choose among the terminals of every project.
+---Space tl: choose an existing terminal from any project or tab.
 function M.select()
   local generation = next_action()
-  local records = registry.list()
+  local records = terminal_choices()
   if #records == 0 then
     notify(
       "no terminals yet; F7 opens the project's main terminal",
@@ -238,7 +305,7 @@ function M.select()
     )
     return
   end
-  local opts = { prompt = "Terminal", format_item = describe }
+  local opts = { prompt = "Terminal", format_item = describe, wrap = false }
   vim.ui.select(records, opts, function(choice)
     -- Pickers may still own the window while calling back.
     vim.schedule(function()

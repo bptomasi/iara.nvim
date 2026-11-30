@@ -778,6 +778,43 @@ T["the wave redraws while Which-key waits for another key"] = function()
   )
 end
 
+T["Which-key runs leader shortcuts in Terminal-Normal mode"] = function()
+  local dir = pinned_plugin("folke/which-key.nvim")
+  start({ before = REAL_WHICH_KEY:format(dir) })
+  child:lua([[
+    vim.o.shell = "/bin/sh"
+    vim.keymap.set("n", "<leader>ff", function()
+      vim.g.ran = "terminal leader"
+    end, { desc = "Find files shortcut" })
+    require("iara.features.terminal").setup({})
+    require("iara.core.select").setup()
+    vim.cmd.terminal()
+    vim.cmd.startinsert()
+  ]])
+  local function in_mode(mode)
+    return wait_for(function(c)
+      return c:lua("return vim.api.nvim_get_mode().mode") == mode
+    end)
+  end
+  eq(in_mode("t"), true)
+  child:input([[<C-\><C-n>]])
+  eq(in_mode("nt"), true)
+  child:input("<Space>")
+  eq(has(child:wait_screen("Esc close"), "Esc close"), true)
+  child:input("ff")
+  eq(
+    wait_for(function(c)
+      return c:lua([[return vim.g.ran == "terminal leader"]])
+    end),
+    true
+  )
+  eq(in_mode("nt"), true)
+  child:input("<Space>tl")
+  eq(has(child:wait_screen("choose"), "Terminal"), true)
+  child:input("<Esc>")
+  eq(in_mode("nt"), true)
+end
+
 -- Defines the real :IaraFiles over the pinned snacks.nvim.
 local REAL_FILES = [[
 vim.opt.runtimepath:prepend(%q)

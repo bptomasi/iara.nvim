@@ -1368,6 +1368,9 @@ function M.show_side() end
 Commands: `:IaraTermToggle`, `:IaraTermFocus`, `:IaraTermNew`,
 `:IaraTermHere`, `:IaraTermSelect`, `:IaraTermExit`, `:IaraTermStop`,
 `:IaraTermRestart`, `:IaraTermDispose`, `:IaraTermPosition [side]`.
+The selector lists Iara sessions and other loaded terminal buffers in
+all tabs. A native terminal is focused in its existing window or shown
+in a new split if hidden, with its existing job.
 Toggling from outside a panel that shows another project's terminal
 moves the caller's main terminal into the panel; F7 in a focused agent
 panel hides that panel. Since UX2 there are two panels per session
@@ -2323,7 +2326,7 @@ including the draft and any response received while the panes were hidden.
   cancel and at once for an empty list. More than `FILTER_ABOVE` (12)
   items open Snacks' `select` with the compact frame and picker modes
   when Snacks loads, else the float. Returns the window, the picker,
-  or nil.
+  or nil. Set `opts.wrap = false` to keep labels on a single row.
 - V11 groups: `IaraTreeBranch` (`groups/explorer.lua`), `IaraHealth{Ok,
   Warn,Error,Heading,Advice,Mark,Rule}` and `IaraContext{Chip,
   ChipWarn,Label,Value,Rule}` (`groups/health.lua`); their

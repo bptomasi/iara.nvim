@@ -47,9 +47,8 @@ jobs:
           cd "$RUNNER_TEMP"
           archive=nvim-linux-x86_64.tar.gz
           base=https://github.com/neovim/neovim/releases/download/v$NVIM_VERSION
-          curl --fail --location --silent --show-error --retry 3 \
-            --output "$archive" "$base/$archive"
-          printf '%s  %s\n' "$NVIM_SHA256" "$archive" | sha256sum --check
+          sh "$GITHUB_WORKSPACE/scripts/download-release.sh" \
+            "$base/$archive" "$archive" "$NVIM_SHA256"
           tar -xzf "$archive"
           echo "$RUNNER_TEMP/nvim-linux-x86_64/bin" >> "$GITHUB_PATH"
       - name: Install Lua Language Server 3.17.0
@@ -60,9 +59,8 @@ jobs:
           cd "$RUNNER_TEMP"
           archive=lua-language-server-3.17.0-linux-x64.tar.gz
           base=https://github.com/LuaLS/lua-language-server
-          curl --fail --location --silent --show-error --retry 3 \
-            --output "$archive" "$base/releases/download/3.17.0/$archive"
-          printf '%s  %s\n' "$LUALS_SHA256" "$archive" | sha256sum --check
+          sh "$GITHUB_WORKSPACE/scripts/download-release.sh" \
+            "$base/releases/download/3.17.0/$archive" "$archive" "$LUALS_SHA256"
           mkdir luals
           tar -xzf "$archive" -C luals
           printf 'IARA_TEST_LUA_LS=%s\n' \

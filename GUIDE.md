@@ -440,10 +440,12 @@ symlinks.
 | | `:IaraTermDispose` | Remove this exited terminal |
 
 `Esc` and `Ctrl-c` go to the program; `Ctrl-\ Ctrl-n` leaves terminal
-input as in plain Neovim. In Iara's terminal panels, `Ctrl-h/j/k/l` move
-focus directly from terminal input. Moving into a live panel with those
-shortcuts resumes terminal input. With no window in that direction, the
-key goes to the running program.
+input as in plain Neovim. In Terminal-Normal mode, editor mappings such
+as `Space ff` and `Space tl` work from the terminal buffer, and `i`
+resumes input to the running program. In Iara's terminal panels,
+`Ctrl-h/j/k/l` move focus directly from terminal input. Moving into a
+live panel with those shortcuts resumes terminal input. With no window
+in that direction, the key goes to the running program.
 
 Shells share one panel and agent sessions share another, so a shell at
 the bottom and Claude Code at the right can be visible together. Each
@@ -459,6 +461,10 @@ The status line of a terminal shows a clean name, such as
 its state (`running`, `exited 1`) and the project, never the
 `term://...` buffer name; the tab line names terminal tabs the same
 way.
+
+`Space tl` lists loaded terminal buffers from all tabs, including
+terminals opened with `:terminal` and sessions hidden by Iara. Choosing
+a native terminal focuses its window or reopens its buffer in a split.
 
 When a shell exits (`exit`, `Ctrl-d` at an empty prompt, or an error), its
 panel closes and focus returns to the window you were editing. An agent

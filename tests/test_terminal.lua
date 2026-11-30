@@ -259,6 +259,23 @@ T["focus is idempotent and never hides"] = function()
   eq(#run("return registry.list()"), 1)
 end
 
+T["deferred terminal input keeps a replacement buffer in Normal"] = function()
+  local dir = helpers.temp_dir()
+  local bufnr = run(
+    [[
+    edit(...)
+    local editor = vim.api.nvim_get_current_buf()
+    terminal.focus_main()
+    vim.api.nvim_win_set_buf(0, editor)
+    return editor
+  ]],
+    dir
+  )
+  -- This RPC runs after the scheduled input action in the previous call.
+  eq(child.api.nvim_get_current_buf(), bufnr)
+  eq(mode(), "n")
+end
+
 T["Esc and Ctrl+c reach the program; Ctrl+\\ Ctrl+n leaves input"] = function()
   local dir = helpers.temp_dir()
   local script = dir .. "/keys.sh"
@@ -379,6 +396,50 @@ T["a cancelled selection changes nothing"] = function()
   ]])
   eq(state.after, state.before)
   eq(state.panels, 0)
+end
+
+T["Space tl fits managed and hidden native terminals in the list"] = function()
+  run("edit(...)", helpers.temp_dir() .. "/" .. ("project-"):rep(10))
+  local native = run([[
+    local api = vim.api
+    assert(registry.create({ root = root_mod.resolve(0), role = "main" }))
+    vim.cmd.new()
+    vim.cmd.terminal()
+    local result = { buf = api.nvim_get_current_buf(), job = vim.bo.channel }
+    vim.cmd.hide()
+    assert(#vim.fn.win_findbuf(result.buf) == 0)
+    require("iara.core.select").setup()
+    return result
+  ]])
+  child.type_keys(" tl")
+  local picker = run([[
+    return { lines = vim.api.nvim_buf_get_lines(0, 0, -1, false),
+      wrap = vim.wo.wrap, height = vim.api.nvim_win_get_height(0) }
+  ]])
+  eq(picker.height, 2)
+  eq(#picker.lines, 2)
+  eq(picker.wrap, false)
+  match(picker.lines[2], "Terminal · sh #" .. native.buf)
+  child.type_keys("2")
+  eq(wait_mode("t"), "t")
+  eq(child.api.nvim_get_current_buf(), native.buf)
+  eq(child.bo.channel, native.job)
+  eq(run("return #registry.list()"), 1)
+end
+
+T["Space tl focuses a native terminal in its existing tab"] = function()
+  local win = run([[
+    vim.cmd.tabnew()
+    vim.cmd.terminal()
+    local win = vim.api.nvim_get_current_win()
+    vim.cmd.tabfirst()
+    require("iara.core.select").setup()
+    return win
+  ]])
+  child.type_keys(" tl", "<CR>")
+  eq(wait_mode("t"), "t")
+  eq(child.api.nvim_get_current_win(), win)
+  eq(#child.api.nvim_list_wins(), 2)
 end
 
 T["Space t. starts in the file directory"] = function()

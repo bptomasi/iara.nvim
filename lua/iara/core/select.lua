@@ -107,10 +107,11 @@ local function window_origin(width, height, anchor)
     math.floor((vim.o.columns - width) / 2)
 end
 
-local function open_window(buf, lines, title, anchor)
+local function open_window(buf, lines, title, opts)
   local float = require("iara.core.float")
   local layout = require("iara.features.picker.layout")
   local modal = require("iara.features.picker.modal")
+  local anchor = opts.anchor
   local width, height = size(lines, title, anchor and 20 or M.MIN_WIDTH)
   local row, col = window_origin(width, height, anchor)
   local win = vim.api.nvim_open_win(buf, true, {
@@ -127,6 +128,9 @@ local function open_window(buf, lines, title, anchor)
     footer = not anchor and modal.footer(FOOTER, width) or nil,
     footer_pos = not anchor and "center" or nil,
   })
+  if opts.wrap == false then
+    vim.wo[win].wrap = false
+  end
   vim.wo[win].cursorline = true
   vim.wo[win].statuscolumn = layout.BAR
   vim.wo[win].winhighlight = "Normal:NormalFloat,CursorLine:"
@@ -237,13 +241,11 @@ local function open_float(items, opts, on_choice)
   vim.bo[buf].bufhidden = "wipe"
   decorate(buf, lines)
   local state = { items = items, on_choice = on_choice, buf = buf }
-  state.win = open_window(buf, lines, M.title(opts.prompt), opts.anchor)
+  state.win = open_window(buf, lines, M.title(opts.prompt), opts)
   if vim.fn.mode():sub(1, 1) == "i" then
     vim.cmd.stopinsert()
   end
-  if opts.anchor then
-    hide_menu_cursor(state)
-  end
+  hide_menu_cursor(state)
   map_keys(state, opts.anchor)
   vim.api.nvim_create_autocmd("WinLeave", {
     buffer = buf,
@@ -284,6 +286,9 @@ local function open_snacks(items, opts, on_choice)
   end
   local title = M.title(opts.prompt)
   local picker_opts, modal = snacks_options(#items, title)
+  if opts.wrap == false then
+    picker_opts.win.list.wo.wrap = false
+  end
   local select_opts = vim.tbl_extend("force", opts, { snacks = picker_opts })
   local picker = snacks.picker.select(items, select_opts, on_choice)
   modal:decorate(picker, {
@@ -307,7 +312,7 @@ end
 ---window, the Snacks picker for long lists, or nil for an empty list
 ---(which is cancelled at once).
 ---@param items any[]
----@param opts table|nil `prompt`, `format_item`, `kind`, `anchor` (mouse pos).
+---@param opts table|nil `prompt`, `format_item`, `kind`, `anchor`, `wrap`.
 ---@param on_choice fun(item: any, index: integer|nil)
 ---@return integer|table|nil
 function M.select(items, opts, on_choice)

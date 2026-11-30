@@ -35,15 +35,6 @@ require_command() {
   command -v "$1" >/dev/null 2>&1 || fail "missing required command: $1"
 }
 
-download_verified() {
-  require_command curl
-  require_command sha256sum
-  echo "downloading $1"
-  curl --fail --location --silent --show-error --retry 3 --output "$2" "$1"
-  printf '%s  %s\n' "$3" "$2" | sha256sum --check --quiet \
-    || fail "checksum mismatch for $(basename "$2")"
-}
-
 stylua_is_current() {
   [ -x "$BIN_DIR/stylua" ] || return 1
   "$BIN_DIR/stylua" --version 2>/dev/null | grep -q " $STYLUA_VERSION\$"
@@ -62,7 +53,8 @@ install_stylua() {
   work=$(mktemp -d "${TMPDIR:-/tmp}/iara-tools.XXXXXX")
   trap 'rm -rf "$work"' EXIT
   url="$STYLUA_BASE/v$STYLUA_VERSION/$STYLUA_ASSET"
-  download_verified "$url" "$work/$STYLUA_ASSET" "$STYLUA_SHA256"
+  sh "$IARA_DIR/scripts/download-release.sh" \
+    "$url" "$work/$STYLUA_ASSET" "$STYLUA_SHA256"
   unzip -q "$work/$STYLUA_ASSET" -d "$work/unpacked"
   mkdir -p "$BIN_DIR"
   install -m 0755 "$work/unpacked/stylua" "$BIN_DIR/stylua"
@@ -94,7 +86,8 @@ install_luacheck() {
   work=$(mktemp -d "${TMPDIR:-/tmp}/iara-tools.XXXXXX")
   trap 'rm -rf "$work"' EXIT
   url="$LUACHECK_BASE/v$LUACHECK_VERSION/luacheck"
-  download_verified "$url" "$work/luacheck" "$LUACHECK_SHA256"
+  sh "$IARA_DIR/scripts/download-release.sh" \
+    "$url" "$work/luacheck" "$LUACHECK_SHA256"
   chmod 0755 "$work/luacheck"
   luacheck_is_current "$work/luacheck" \
     || fail "cannot run pinned Luacheck; set LUACHECK_BIN to a working version"
