@@ -153,8 +153,14 @@ local function project_dir(bufnr)
   return vim.uv.cwd()
 end
 
+---Browse saved answers and tuck away the active conversation on open.
 function M.history(query)
-  require("iara.extras.ai.history_picker").open(query)
+  local popup = current
+  require("iara.extras.ai.history_picker").open(query, function()
+    if popup and current == popup then
+      require("iara.extras.ai.popup").hide(popup)
+    end
+  end)
 end
 
 local function record_answer(turn, label, origin)
@@ -180,7 +186,9 @@ local function open_popup(context, excerpt, payload, requested)
     title = backend.BACKENDS[name].title,
     location = excerpt.location,
     -- A linewise excerpt ends with a line break; show no empty line.
-    excerpt = vim.split(excerpt.text:gsub("\n$", ""), "\n", { plain = true }),
+    excerpt = excerpt.text
+        and vim.split(excerpt.text:gsub("\n$", ""), "\n", { plain = true })
+      or {},
     filetype = excerpt.filetype,
     source = excerpt.source,
     origin = excerpt.origin,
@@ -258,6 +266,23 @@ end
 ---@return IaraError|nil err
 function M.ask(opts)
   return ask(opts)
+end
+
+---Open a general question or return to the active conversation.
+---@return IaraAiPopup|nil
+function M.open()
+  if not configured then
+    return
+  end
+  if current then
+    require("iara.extras.ai.popup").focus(current)
+    return current
+  end
+  return open_popup(nil, {
+    bufnr = vim.api.nvim_get_current_buf(),
+    filetype = "",
+    location = "General question",
+  })
 end
 
 ---Open the question popup with text from the PDF viewer.
@@ -348,6 +373,9 @@ local function create_mappings(keymaps)
   if keymaps["n <leader>aq"] == nil then
     vim.keymap.set("n", "<leader>aq", M.focus, { desc = "Focus Ask AI" })
   end
+  if keymaps["n <leader>ai"] == nil then
+    vim.keymap.set("n", "<leader>ai", M.open, { desc = "Open Ask AI" })
+  end
   if keymaps["n <leader>ah"] == nil then
     vim.keymap.set("n", "<leader>ah", function()
       M.history()
@@ -364,7 +392,7 @@ local function create_mappings(keymaps)
   )
 end
 
----Register `:IaraAsk` and the Visual Ask AI keys once, when `extras.ai` is
+---Register the Ask AI commands and keys once, when `extras.ai` is
 ---enabled. Starts no process.
 ---@param config table Composed configuration.
 function M.setup(config)

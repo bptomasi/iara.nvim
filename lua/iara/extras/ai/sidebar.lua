@@ -34,9 +34,7 @@ local function history(popup, rows, handlers)
   end
 end
 
-local function entries(popup)
-  local rows = {}
-  local handlers = popup.sidebar.handlers
+local function add_context(popup, rows, handlers)
   local source = popup.source == "pdf" and "PDF" or popup.filetype
   if source == "" then
     source = "Text"
@@ -52,8 +50,18 @@ local function entries(popup)
   add(rows, details, "IaraAskMeta")
   add(rows, "View excerpt", nil, handlers.context)
   add(rows, "", nil)
+end
+
+local function entries(popup)
+  local rows = {}
+  local handlers = popup.sidebar.handlers
+  local has_context = #popup.excerpt > 0
+  if has_context then
+    add_context(popup, rows, handlers)
+  end
   add(rows, "Quick actions", "IaraAskSection")
-  add(rows, "Actions and templates", nil, handlers.actions)
+  local actions = has_context and "Actions and templates" or "Actions"
+  add(rows, actions, nil, handlers.actions)
   if handlers.history then
     add(rows, "Search saved history", nil, handlers.history)
   end
@@ -189,13 +197,22 @@ function M.place(popup, config)
   M.render(popup)
 end
 
+local function focus_first_action(side)
+  for index, row in ipairs(side.rows) do
+    if row.run then
+      api.nvim_win_set_cursor(side.win, { index, 0 })
+      return
+    end
+  end
+end
+
 function M.focus(popup)
   local side = popup.sidebar
   if side.visible and side.win and api.nvim_win_is_valid(side.win) then
     vim.cmd.stopinsert()
     api.nvim_set_current_win(side.win)
     if api.nvim_win_get_cursor(side.win)[1] == 1 then
-      api.nvim_win_set_cursor(side.win, { 4, 0 })
+      focus_first_action(side)
     end
     return
   end

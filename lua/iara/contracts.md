@@ -1682,7 +1682,9 @@ by "success". Every exit is still reported with its status.
 ---@param opts { range: integer[]?, question: string? }?
 ---@return IaraAiPopup|nil, IaraError|nil
 function M.ask(opts) end
----@return IaraAiPopup|nil The open popup.
+---Open a question without an excerpt or focus the active conversation.
+function M.open() end
+---@return IaraAiPopup|nil The active conversation, visible or hidden.
 function M.current() end
 ---Search completed questions and answers stored in local state.
 function M.history(query) end
@@ -1734,13 +1736,18 @@ one-shot process. The popup owns this process and the response buffer.
 Press `y` to copy the answer.
 
 Completed answers are indexed in `stdpath("state")/iara/ask-history`.
-Each record stores the question, answer, source label, provider and date.
+Each record stores the question, answer, context label, provider and date.
 New records can also store an absolute file path and a line with a bounded
 anchor hash, or a PDF page with normalized viewport coordinates. `go`
 opens the source from the picker or the saved answer. Older records can
 still open their answer without a source reference.
 Set `extras.ai.history` to `false` to stop recording new answers.
-`<leader>ah` and `:IaraAskHistory [query]` open the local history picker.
+Normal `<leader>ai` opens or resumes Ask AI. An active PDF selection
+uses `<leader>ai` to ask about that selection. `<leader>ah` and
+`:IaraAskHistory [query]` open the local history picker. Opening a saved
+answer hides the floating panes after the split takes focus.
+`<leader>aq` restores the conversation,
+including the draft and any response received while the panes were hidden.
 
 ## 13. Tooling and baseline
 
@@ -2350,8 +2357,9 @@ Set `extras.ai.history` to `false` to stop recording new answers.
   `IaraEligibilityChanged`, `BufWinEnter`, and `BufWipeout`.
   `options()`: Normal, Command-line, and Terminal mode render
   (`RENDER_MODES`; Insert mode shows raw text), the cursor's line is
-  raw (anti-conceal, 'concealcursor' ""), only
-  buffers with 'buftype' "" attach, `max_file_size` is
+  raw (anti-conceal, 'concealcursor' ""), file buffers and saved Ask AI
+  answers (`saved-answer.md` in a read-only scratch buffer) attach,
+  `max_file_size` is
   `eligibility.LIMITS.max_bytes`, no signs, inline heading icons on
   block bands, block code with a language label, straight padded
   tables, `TASK_STATES` (`[/]` progress, `[-]` cancelled, `[>]`
@@ -2370,7 +2378,7 @@ Set `extras.ai.history` to `false` to stop recording new answers.
   row Neovim checks for hidden lines while scrolling with
   'conceallevel' 3 (render-markdown.nvim draws the code fence lines and
   disabled those patterns already); `attached` calls it and, when it
-  changed the query, restarts the highlighters of file Markdown
+  changed the query, restarts the highlighters of rendered Markdown
   buffers, which read the flag when they start.
   Picker previews (S10, pooled 'buftype' "nofile" buffers with
   Tree-sitter only) are not rendered and never load the plugin. Groups

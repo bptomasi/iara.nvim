@@ -78,8 +78,9 @@ local function open_answer(lines, row, ref)
     api.nvim_buf_delete(buf, { force = true })
     return warn("could not open the saved answer: " .. win)
   end
-  api.nvim_buf_set_name(buf, ("iara-ask://%d/saved-answer"):format(buf))
+  api.nvim_buf_set_name(buf, ("iara-ask://%d/saved-answer.md"):format(buf))
   api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+  vim.b[buf].iara_ask_saved_answer = true
   local bo = vim.bo[buf]
   bo.bufhidden = "wipe"
   bo.filetype = "markdown"
@@ -98,9 +99,10 @@ local function open_answer(lines, row, ref)
   end
   api.nvim_win_set_cursor(win, { row, 0 })
   vim.cmd.normal({ args = { "zt" }, bang = true })
+  return win
 end
 
-local function confirm(picker, entry)
+local function confirm(picker, entry, on_open)
   if not entry then
     return
   end
@@ -112,7 +114,9 @@ local function confirm(picker, entry)
     picker:close()
   end
   vim.schedule(function()
-    open_answer(lines, row, ref)
+    if open_answer(lines, row, ref) and on_open then
+      on_open()
+    end
   end)
 end
 
@@ -245,7 +249,7 @@ local function picker_keys(window)
   return keys
 end
 
-local function open_picker(snacks, query, entries)
+local function open_picker(snacks, query, entries, on_open)
   modal.define_highlights()
   layout.define_highlights()
   local controls = modal.new()
@@ -258,7 +262,9 @@ local function open_picker(snacks, query, entries)
     end,
     format = format,
     preview = preview,
-    confirm = confirm,
+    confirm = function(picker, entry)
+      confirm(picker, entry, on_open)
+    end,
     actions = picker_actions(state, controls),
     prompt = " ❯ ",
     show_empty = true,
@@ -276,7 +282,7 @@ local function open_picker(snacks, query, entries)
   })
 end
 
-local function fallback(query, entries)
+local function fallback(query, entries, on_open)
   local candidates = vim.tbl_filter(function(entry)
     return entry.text:lower():find(query:lower(), 1, true) ~= nil
   end, items(entries, false))
@@ -289,11 +295,11 @@ local function fallback(query, entries)
       return entry.title .. " · " .. vim.fs.basename(entry.source)
     end,
   }, function(entry)
-    confirm(nil, entry)
+    confirm(nil, entry, on_open)
   end)
 end
 
-local function show(query, entries, err)
+local function show(query, entries, err, on_open)
   if err then
     return warn(err)
   end
@@ -302,14 +308,15 @@ local function show(query, entries, err)
   end
   local ok, snacks = pcall(require, "snacks")
   if ok and snacks.picker then
-    return open_picker(snacks, query, entries)
+    return open_picker(snacks, query, entries, on_open)
   end
-  fallback(query, entries)
+  fallback(query, entries, on_open)
 end
 
 local request = 0
 
-function M.open(query)
+---Browse history and call `on_open` after a saved answer receives focus.
+function M.open(query, on_open)
   request = request + 1
   local generation = request
   local win, buf = api.nvim_get_current_win(), api.nvim_get_current_buf()
@@ -319,7 +326,7 @@ function M.open(query)
       and win == api.nvim_get_current_win()
       and buf == api.nvim_get_current_buf()
     then
-      show(query or "", entries, err)
+      show(query or "", entries, err, on_open)
     end
   end))
 end

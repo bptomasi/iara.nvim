@@ -1165,15 +1165,42 @@ T["Ask AI history opens the source directly from its picker"] = function()
     assert(history.save({ question = "Find my source", answer = "An answer",
       backend = "codex" }, "a % source.lua:2",
       { kind = "text", path = path, row = 1, col = 6 }))
-    require("iara.extras.ai.history_picker").open("Find my source")
+    vim.g.mapleader = " "
+    require("iara.extras.ai").setup({ extras = { ai = true } })
   ]],
     { file }
   )
+  child.type_keys(" ah")
   wait_for([[T.picker() ~= nil and T.current() ~= nil]])
   child.type_keys("go")
   wait_for("vim.api.nvim_buf_get_name(0) == ...", { file })
   eq(child.api.nvim_win_get_cursor(0), { 2, 6 })
   eq(child.bo.buflisted, true)
+end
+
+T["Enter focuses the saved answer and hides the workspace"] = function()
+  child.lua([[
+    vim.g.mapleader = " "
+    local ai = require("iara.extras.ai")
+    ai.setup({ extras = { ai = true } })
+    local history = require("iara.extras.ai.history")
+    assert(history.save({
+      question = "Earlier question",
+      answer = "Prior answer",
+      backend = "codex" }, "sample.lua:1"))
+    assert(ai.ask({ range = { 1, 1 } }))
+  ]])
+  child.type_keys("<Esc>", " ah")
+  wait_for([[T.picker() ~= nil and T.current() ~= nil]])
+  child.type_keys("<CR>")
+  wait_for([[vim.bo.filetype == "markdown"]])
+  eq(child.fn.getline("."), "Prior answer")
+  eq(
+    child.lua_get([[
+    vim.api.nvim_win_get_config(require("iara.extras.ai").current().win).hide
+  ]]),
+    true
+  )
 end
 
 return T

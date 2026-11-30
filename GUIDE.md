@@ -503,12 +503,15 @@ into the agent yourself.
 | Key | Command | Action |
 | --- | --- | --- |
 | `Space ai` (Visual) | `:'<,'>IaraAsk [question]` | Ask AI (Codex by default) |
+| `Space ai` (Normal) | | Open or resume Ask AI |
 | `Space ac` (Visual) | | Ask Claude in a popup |
 | `Space aq` | `:IaraAskFocus` | Focus the open conversation or editor |
 | `Space ah` | `:IaraAskHistory [query]` | Search and reopen answers |
 
-Select text (Visual mode or the mouse), press `Space ai`, type a
-question, and press Enter. Codex streams its answer into the popup.
+Press `Space ai` in Normal mode to open Ask AI or resume its current
+conversation. To ask about a passage or code, select it first with
+Visual mode or the mouse and press `Space ai`. Enter sends the question.
+Codex streams its answer into the popup.
 When Codex is unavailable, the default tries Claude Code.
 Use `Space ac` to choose Claude explicitly.
 
@@ -538,13 +541,15 @@ Inside Ask AI, use **Back to editor** in the `Ctrl-g` menu to keep the
 conversation open while working on the file. `Tab` switches between the
 conversation and input. In the conversation, `[q` and `]q` jump to
 earlier or later questions, and `i` edits the draft.
-`y` copies the answer and `o` shows the whole excerpt. Each follow-up
-sends the excerpt and earlier answers.
+`y` copies the answer and `o` shows the whole excerpt when one was selected.
+Each follow-up sends the earlier answers and any selected excerpt.
 
 Open the history with `Space ah` or **Search saved history** in the
-sidebar. Use `i` to search by question, source, provider or date. Preview
-the answer as you move through the results. `Enter` opens the full answer
-in a read-only Markdown split, with the cursor on the answer. Press `*`
+sidebar. Use `i` to search by question,
+source, provider or date. Preview the answer as you move through the
+results. `Enter` focuses the full answer in a rendered Markdown split
+and hides the floating workspace. `Space aq` brings the conversation
+and its draft back. Press `*`
 to mark an answer as a favorite, `b` to filter favorites or `d` to delete
 an entry after confirmation.
 Press `go` in the history list or in the saved answer to jump to its
@@ -719,7 +724,8 @@ the document as you scroll and zoom. Pages without a text layer need
 OCR before their text can be selected.
 
 Right-click the PDF selection to copy it or ask AI about it.
-`Space ai` opens the same question popup used for selections in code.
+`Space ai` opens Ask AI for the selected PDF text. With no active PDF
+selection, it opens or resumes the general Ask AI workspace.
 Submitting a question sends the excerpt and its page numbers to the
 configured AI backend.
 

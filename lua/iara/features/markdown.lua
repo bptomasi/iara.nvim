@@ -5,9 +5,8 @@
 --- shows its raw text (anti-conceal), like Obsidian's live preview.
 --- Insert mode shows the raw note (Obsidian's source mode): rendering
 --- while typing raised measured p95 input latency from 5 to 17-20 ms.
---- Only file
---- buffers ('buftype' "") attach: picker previews, hover floats, and
---- other scratch buffers stay as Tree-sitter highlights them.
+--- Files and read-only saved Ask AI answers attach. Picker previews,
+--- hover floats, and other scratch buffers keep their syntax highlights.
 ---
 --- A buffer renders while the global switch is on (`toggle`) and
 --- `iara.core.eligibility` finds it eligible: conservative or still
@@ -98,6 +97,12 @@ local function pipe_table(glyphs)
   }
 end
 
+local function renderable_buffer(bufnr)
+  local kind = vim.bo[bufnr].buftype
+  return kind == ""
+    or (kind == "nofile" and vim.b[bufnr].iara_ask_saved_answer == true)
+end
+
 ---Options for render-markdown.nvim's setup().
 ---@return table
 function M.options()
@@ -108,7 +113,7 @@ function M.options()
     render_modes = M.RENDER_MODES,
     max_file_size = limit / MIB,
     ignore = function(bufnr)
-      return vim.bo[bufnr].buftype ~= ""
+      return not renderable_buffer(bufnr)
     end,
     anti_conceal = { enabled = true, above = 0, below = 0 },
     sign = { enabled = false },
@@ -214,13 +219,12 @@ function M.drop_conceal_lines()
   return true
 end
 
----A highlighter reads `has_conceal_line` when it starts: restart the
----ones of rendered (file) Markdown buffers started before the change.
+---Restart highlighters of rendered Markdown buffers after disabling
+---line concealment, whose flag they read when they start.
 local function restart_highlighters()
   local active = vim.tbl_keys(vim.treesitter.highlighter.active)
   for _, bufnr in ipairs(active) do
-    local bo = vim.bo[bufnr]
-    if bo.filetype == "markdown" and bo.buftype == "" then
+    if vim.bo[bufnr].filetype == "markdown" and renderable_buffer(bufnr) then
       vim.treesitter.stop(bufnr)
       vim.treesitter.start(bufnr, "markdown")
     end

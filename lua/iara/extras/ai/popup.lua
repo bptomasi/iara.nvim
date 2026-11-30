@@ -63,6 +63,7 @@ local input_ns = api.nvim_create_namespace("IaraAskInput")
 ---@field bounds { row: integer, col: integer, width: integer, height: integer }
 ---@field requested_size { width: integer, height: integer }?
 ---@field unwatch_mouse fun()
+---@field hidden boolean?
 ---@field closed boolean
 ---@field on_close fun()?
 
@@ -79,6 +80,9 @@ end
 
 local function excerpt_lines(popup, lines, marks)
   local shown = popup.excerpt
+  if #shown == 0 then
+    return
+  end
   local hidden = 0
   if not popup.expanded and #shown > M.EXCERPT_LINES + 2 then
     hidden = #shown - M.EXCERPT_LINES
@@ -350,7 +354,12 @@ local function layout_windows(popup, size)
   local active = not popup.input_win
     or chat_focused(popup)
     or side_focused(popup)
-  local base = { relative = "editor", style = "minimal", width = size.width }
+  local base = {
+    relative = "editor",
+    style = "minimal",
+    width = size.width,
+    hide = popup.hidden == true,
+  }
   local input = vim.tbl_extend("force", base, size.input, {
     border = frame_border(true, size.side, active),
     title = title_chunks(popup, size.width, active),
@@ -365,9 +374,9 @@ local function layout_windows(popup, size)
   })
   popup.win = apply_window(popup.win, popup.buf, false, body)
   local side = size.side
+    and not popup.hidden
     and vim.tbl_extend("force", base, size.side, {
       border = ui.colored(ui.CHARS, picker_layout.border_group(active)),
-      hide = false,
       zindex = 49,
       title = float.title("Session", active, size.side.width),
       title_pos = "left",
@@ -458,8 +467,10 @@ local function hint(popup)
   local buf = popup.input_buf
   api.nvim_buf_clear_namespace(buf, input_ns, 0, -1)
   if draft(popup) == "" then
+    local placeholder = #popup.excerpt > 0 and "Ask about this selection…"
+      or "Ask a question…"
     api.nvim_buf_set_extmark(buf, input_ns, 0, 0, {
-      virt_text = { { "Ask about this selection…", "IaraAskMeta" } },
+      virt_text = { { placeholder, "IaraAskMeta" } },
     })
   end
 end
@@ -657,15 +668,47 @@ local function back_to_editor(popup)
   end
 end
 
-function M.toggle_focus(popup)
-  local win = api.nvim_get_current_win()
-  if chat_focused(popup) or win == popup.sidebar.win then
-    return back_to_editor(popup)
+---Hide the floating panes while keeping the conversation and draft alive.
+function M.hide(popup)
+  if
+    popup.closed
+    or popup.hidden
+    or not editor_window(api.nvim_get_current_win())
+  then
+    return
   end
+  for _, win in ipairs({ popup.input_win, popup.win }) do
+    if not api.nvim_win_is_valid(win) then
+      return
+    end
+  end
+  if api.nvim_win_get_tabpage(popup.win) ~= api.nvim_get_current_tabpage() then
+    return
+  end
+  popup.hidden = true
+  api.nvim_win_set_config(popup.input_win, { hide = true })
+  api.nvim_win_set_config(popup.win, { hide = true })
+  sidebar.place(popup, nil)
+end
+
+---Show the workspace and focus its question, retaining the draft.
+function M.focus(popup)
+  local win = api.nvim_get_current_win()
   if editor_window(win) then
     popup.editor_win = win
   end
+  if popup.hidden then
+    popup.hidden = false
+    layout_windows(popup)
+  end
   focus_input(popup)
+end
+
+function M.toggle_focus(popup)
+  if chat_focused(popup) or side_focused(popup) then
+    return back_to_editor(popup)
+  end
+  M.focus(popup)
 end
 
 local function edit_draft(popup, text)
@@ -745,6 +788,9 @@ local function toggle_follow(popup)
 end
 
 local function toggle_excerpt(popup)
+  if #popup.excerpt == 0 then
+    return
+  end
   popup.expanded = not popup.expanded
   M.render(popup)
 end

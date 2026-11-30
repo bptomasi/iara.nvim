@@ -349,7 +349,21 @@ end
 
 -- lazy.nvim loading ----------------------------------------------------------
 
-T["lazy.nvim loads the plugin for Markdown only"] = function()
+local function open_saved_answer()
+  child.lua([[
+    local history = require("iara.extras.ai.history")
+    assert(history.save({
+      question = "How is Markdown rendered?",
+      answer = "With **emphasis**.\n\n```lua\nreturn 42\n```",
+      backend = "codex",
+    }, "sample.lua:2"))
+    vim.ui.select = function(items, _, choose) choose(items[1]) end
+    require("iara.extras.ai").history("How is Markdown rendered?")
+    assert(vim.wait(2000, function() return vim.bo.filetype == "markdown" end))
+  ]])
+end
+
+local function start_lazy_markdown()
   child.restart({ "-u", helpers.minimal_init })
   local root = helpers.temp_dir()
   child.lua(
@@ -372,9 +386,20 @@ T["lazy.nvim loads the plugin for Markdown only"] = function()
   ]],
     { checkout("folke/lazy.nvim"), plugin_dir(), SPEC, root }
   )
+end
+
+T["lazy.nvim loads the plugin for Markdown only"] = function()
+  start_lazy_markdown()
   local loaded = "package.loaded['render-markdown'] ~= nil"
   open({ "local value = 1" }, "code.lua")
   eq(child.lua_get(loaded), false)
+  open_saved_answer()
+  eq(vim.endswith(child.api.nvim_buf_get_name(0), "/saved-answer.md"), true)
+  eq(child.bo.buftype, "nofile")
+  eq(child.bo.modifiable, false)
+  eq(child.lua_get(loaded), true)
+  go(3)
+  has(row_text(marks(), 1), GLYPHS.headings[1])
   open(NOTE)
   eq(child.lua_get(loaded), true)
   go(3)

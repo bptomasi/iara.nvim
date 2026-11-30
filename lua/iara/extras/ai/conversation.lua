@@ -20,8 +20,8 @@ M.LIMITS = {
 }
 
 local INSTRUCTIONS = table.concat({
-  "You are answering a question from a Neovim user about the excerpt",
-  "below. Answer in concise Markdown. Do not modify files or run",
+  "You are answering a question from a Neovim user. Use the selection",
+  "when supplied. Answer in concise Markdown. Do not modify files or run",
   "commands; the answer is shown in a small popup.",
 }, "\n")
 
@@ -33,7 +33,7 @@ local INSTRUCTIONS = table.concat({
 ---@field error string? Failure message.
 
 ---@class IaraAiConversation
----@field payload string Formatted excerpt (A2), sent with every question.
+---@field payload string? Formatted excerpt (A2), when one was selected.
 ---@field cwd string Absolute working directory of the CLI.
 ---@field backend "claude"|"codex"
 ---@field command string[] Command before the one-shot arguments.
@@ -81,7 +81,10 @@ end
 ---@return string|nil stdin
 ---@return IaraError|nil err Code "too_large".
 function M.request_text(conversation, question)
-  local parts = { INSTRUCTIONS, conversation.payload }
+  local parts = { INSTRUCTIONS }
+  if conversation.payload then
+    parts[#parts + 1] = conversation.payload
+  end
   table.insert(parts, history(conversation))
   table.insert(parts, "Question:\n" .. question)
   local text = table.concat(parts, "\n\n") .. "\n"

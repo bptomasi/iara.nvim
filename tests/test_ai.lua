@@ -930,6 +930,23 @@ T["session sidebar adapts without losing the draft"] = function()
   eq(question(), "keep this draft")
 end
 
+T["Normal Ask AI opens and resumes a question without an excerpt"] = function()
+  local log = start()
+  child.type_keys("2GVj<Esc>", " ai", "My draft")
+  local popup_buf = run("return ai.current().buf")
+  eq(run("return ai.current().excerpt"), {})
+  eq(read(log .. ".stdin"), nil)
+
+  child.type_keys("<Esc>", " aq", " ai")
+  eq(run("return ai.current().buf"), popup_buf)
+  eq(question(), "My draft")
+  child.type_keys("<CR>")
+  local stdin = wait_file(log .. ".stdin")
+  match(stdin, "Question:\nMy draft\n$")
+  eq(stdin:find("Selection:", 1, true), nil)
+  eq(run("return wait_status(1, 'done')"), "done")
+end
+
 T["history survives the popup and opens at the selected answer"] = function()
   start()
   ask_lines("Find this question")
@@ -962,6 +979,46 @@ T["history survives the popup and opens at the selected answer"] = function()
       false,
       "Codex **answer**",
     }
+  )
+end
+
+T["opening a saved answer from the sidebar keeps the draft"] = function()
+  start()
+  child.o.columns, child.o.lines = 120, 35
+  ask_lines("Find this question")
+  eq(run("return wait_status(1, 'done')"), "done")
+  child.type_keys("Unsent draft", "<C-l>")
+  run([[
+    local side = assert(ai.current().sidebar)
+    assert(vim.api.nvim_get_current_win() == side.win)
+    for i, row in ipairs(side.rows) do
+      if row.text == "Search saved history" then
+        vim.api.nvim_win_set_cursor(side.win, { i, 0 })
+        break
+      end
+    end
+    vim.ui.select = function(items, _, choose) choose(items[1]) end
+  ]])
+  child.type_keys("<CR>")
+  eq(
+    run([[
+    assert(vim.wait(2000, function() return vim.bo.filetype == "markdown" end))
+    local popup = assert(ai.current())
+    local config = vim.api.nvim_win_get_config
+    return { vim.fn.getline("."), config(popup.win).hide,
+      config(popup.input_win).hide, config(popup.sidebar.win).hide }
+  ]]),
+    { "Codex **answer**", true, true, true }
+  )
+  child.type_keys(" aq")
+  eq(question(), "Unsent draft")
+  eq(
+    run([[
+    local api, popup = vim.api, ai.current()
+    return { api.nvim_get_current_win() == popup.input_win,
+      not api.nvim_win_get_config(popup.sidebar.win).hide }
+  ]]),
+    { true, true }
   )
 end
 
@@ -1144,15 +1201,21 @@ T["is not set up when disabled and keeps user mappings"] = function()
   start({ extras = { ai = false }, keymaps = {} })
   eq(child.fn.exists(":IaraAsk"), 0)
   eq(child.fn.maparg(" ai", "x"), "")
+  eq(child.fn.maparg(" ai", "n"), "")
   eq(child.fn.maparg(" ac", "x"), "")
   child.stop()
   child = helpers.new_child()
   start({
     extras = { ai = {} },
-    keymaps = { ["x <leader>ai"] = false, ["x <leader>ac"] = false },
+    keymaps = {
+      ["n <leader>ai"] = false,
+      ["x <leader>ai"] = false,
+      ["x <leader>ac"] = false,
+    },
   })
   eq(child.fn.exists(":IaraAsk"), 2)
   eq(child.fn.maparg(" ai", "x"), "")
+  eq(child.fn.maparg(" ai", "n"), "")
   eq(child.fn.maparg(" ac", "x"), "")
 end
 

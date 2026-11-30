@@ -1127,6 +1127,18 @@ graphical["PDF selection opens Ask AI without changing registers"] = function()
   eq(child.fn.getreg('"'), "previous text")
 end
 
+graphical["Ask AI opens a general question on an unselected PDF"] = function()
+  child.lua([[
+    vim.g.mapleader = " "
+    local ai = require("iara.extras.ai")
+    ai.setup({ extras = { ai = true } })
+  ]])
+  selection_controls()
+  child.type_keys(" ai")
+  wait_ai_popup()
+  eq(child.lua_get([[#require("iara.extras.ai").current().excerpt]]), 0)
+end
+
 local function mock_clipboard()
   child.lua([[
     vim.o.mouse = "a"

@@ -51,6 +51,9 @@ local prompts = {
 
 local function templates(popup, edit)
   local result = {}
+  if #popup.excerpt == 0 then
+    return result
+  end
   local study = popup.source == "pdf" or text_filetypes[popup.filetype]
   for _, prompt in ipairs(study and prompts.study or prompts.editor) do
     result[#result + 1] = {
@@ -78,10 +81,10 @@ local function items(popup, handlers)
   if popup.state == "running" then
     result[#result + 1] = { "Cancel the answer", handlers.cancel }
   end
-  result[#result + 1] = {
-    popup.expanded and "Collapse excerpt" or "Show full excerpt",
-    handlers.excerpt,
-  }
+  if #popup.excerpt > 0 then
+    local label = popup.expanded and "Collapse excerpt" or "Show full excerpt"
+    result[#result + 1] = { label, handlers.excerpt }
+  end
   result[#result + 1] = {
     popup.autoscroll and "Pause auto-scroll" or "Resume auto-scroll",
     handlers.follow,

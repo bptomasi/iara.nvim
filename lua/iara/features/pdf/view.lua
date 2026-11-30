@@ -2093,11 +2093,16 @@ map_selection_keys = function(view)
     end
     enqueue(view)
   end, "Toggle PDF terminal colors")
-  if ai_selection(true) then
+  local ai = ai_selection(true)
+  if ai then
     view.ask_key = true
     map("<leader>ai", function(win, selection)
-      ask_selection(view, win, selection)
-    end, "Ask AI about selected PDF text")
+      if selection then
+        ask_selection(view, win, selection)
+      else
+        ai.open()
+      end
+    end, "Open Ask AI for the PDF selection or a general question")
   end
 end
 
