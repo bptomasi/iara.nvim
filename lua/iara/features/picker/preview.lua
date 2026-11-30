@@ -346,6 +346,7 @@ function Previewer:show_cached(preview, target, window)
 end
 
 local function clear_pdf(self)
+  self.pdf_request = nil
   if self.pdf then
     require("iara.features.pdf.preview").close(self.pdf)
     self.pdf = nil
@@ -358,13 +359,29 @@ local function is_pdf(path)
     and require("iara.config").enabled("features.pdf")
 end
 
-local function show_pdf(self, preview, path)
+local function show_pdf(self, preview, path, pdf)
+  if not preview.win:valid() then
+    return
+  end
+  local key, tick = pdf.target(preview, path)
+  local previous = self.pdf_request
+  if
+    previous
+    and vim.deep_equal(previous.key, key)
+    and tick == (self.pdf and self.pdf.tick or previous.tick)
+  then
+    -- Result batches can replace a row object without changing the PDF.
+    return
+  end
+  self:request()
   show_message(preview, "Loading PDF preview…")
   preview:minimal()
+  key, tick = pdf.target(preview, path)
+  self.pdf_request = { key = key, tick = tick }
   local token = self.token
   vim.defer_fn(function()
     if self:is_current(token, preview) then
-      self.pdf = require("iara.features.pdf.preview").open(preview, path)
+      self.pdf = pdf.open(preview, path)
     end
   end, self.moving and M.DEBOUNCE_MS or 0)
 end
@@ -392,6 +409,10 @@ end
 ---@param preview table Snacks picker preview (`ctx.preview`).
 ---@param target IaraPreviewTarget
 function Previewer:show(preview, target)
+  local path = target.path
+  if not target.lines and type(path) == "string" and is_pdf(path) then
+    return show_pdf(self, preview, path, require("iara.features.pdf.preview"))
+  end
   self:request()
   if target.lines then
     local window = { lines = target.lines, first_row = 0, cut = false }
@@ -399,9 +420,6 @@ function Previewer:show(preview, target)
   end
   if type(target.path) ~= "string" then
     error("picker.preview: target needs lines or a path", 2)
-  end
-  if is_pdf(target.path) then
-    return show_pdf(self, preview, target.path)
   end
   local window = read.cached(target.path, target.row)
   if window then

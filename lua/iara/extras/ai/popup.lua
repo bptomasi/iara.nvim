@@ -1,6 +1,7 @@
 --- Ask AI conversation, composer and optional session sidebar.
 local conversation = require("iara.extras.ai.conversation")
 local float = require("iara.core.float")
+local picker_layout = require("iara.features.picker.layout")
 local sidebar = require("iara.extras.ai.sidebar")
 local ui = require("iara.core.ui")
 
@@ -12,7 +13,7 @@ local api = vim.api
 ---collapses when it has more than two lines beyond these.
 M.EXCERPT_LINES = 6
 
-M.INPUT_HEIGHT = 3
+M.INPUT_HEIGHT = 2
 
 local SPINNER =
   { "⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏" }
@@ -38,7 +39,7 @@ local WIDE_HINTS = {
   { "^l", "session" },
   { "Esc", "close" },
 }
-local SIDEBAR_WIDTH = 30
+local SIDEBAR_WIDTH = 26
 
 local ns = api.nvim_create_namespace("IaraAsk")
 local input_ns = api.nvim_create_namespace("IaraAskInput")
@@ -86,8 +87,10 @@ local function excerpt_lines(popup, lines, marks)
   else
     local fence = popup.filetype:match("^[%w_+-]+$") or ""
     lines[#lines + 1] = "```" .. fence
+    marks[#marks + 1] = { #lines - 1, conceal = true }
     vim.list_extend(lines, shown)
     lines[#lines + 1] = "```"
+    marks[#marks + 1] = { #lines - 1, conceal = true }
   end
   if hidden > 0 then
     local note = ("⋯ %d more lines  ·  o to expand"):format(hidden)
@@ -101,7 +104,9 @@ local function turn_lines(turn, lines, marks)
   add(lines, marks, "▎ " .. label, "IaraAskSection")
   add(lines, marks, "❯ " .. turn.question, "IaraAskQuestion")
   add(lines, marks, "")
+  local answer_row
   if turn.answer ~= "" then
+    answer_row = #lines + 1
     add(lines, marks, turn.answer)
   elseif turn.status == "running" then
     -- The line the streamed answer starts on.
@@ -114,14 +119,15 @@ local function turn_lines(turn, lines, marks)
     add(lines, marks, "")
     add(lines, marks, "Cancelled.", "IaraAskMeta")
   end
+  return answer_row
 end
 
 local function draw_marks(popup, marks)
   api.nvim_buf_clear_namespace(popup.buf, ns, 0, -1)
   for _, mark in ipairs(marks) do
-    api.nvim_buf_set_extmark(popup.buf, ns, mark[1], 0, {
-      line_hl_group = mark[2],
-    })
+    local opts = mark.conceal and { end_row = mark[1] + 1, conceal_lines = "" }
+      or { line_hl_group = mark[2] }
+    api.nvim_buf_set_extmark(popup.buf, ns, mark[1], 0, opts)
   end
 end
 
@@ -149,9 +155,10 @@ function M.render(popup)
   local lines, marks = {}, {}
   excerpt_lines(popup, lines, marks)
   popup.turn_rows = {}
+  popup.answer_rows = {}
   for index, turn in ipairs(popup.conversation.turns) do
     popup.turn_rows[index] = #lines + 2
-    turn_lines(turn, lines, marks)
+    popup.answer_rows[index] = turn_lines(turn, lines, marks)
   end
   for _, notice in ipairs(popup.notices) do
     add(lines, marks, "")
@@ -192,28 +199,29 @@ end
 ---The optional sidebar shares the height of the conversation and input.
 local function geometry(popup)
   local columns, rows = vim.o.columns, vim.o.lines
-  local width = even(math.min(math.max(math.floor(columns * 0.6), 62), 94))
+  local width = even(math.min(math.max(math.floor(columns * 0.46), 54), 72))
   width = math.min(width, columns - 4)
-  local total = math.min(math.max(math.floor(rows * 0.54), 16), 30, rows - 4)
+  local total = math.min(math.max(math.floor(rows * 0.45), 14), 23, rows - 4)
   local sidebar_width = columns >= 112 and rows >= 24 and SIDEBAR_WIDTH or 0
   if sidebar_width > 0 then
     width = math.min(width, columns - sidebar_width - 22)
   end
-  local footprint = width + 2 + (sidebar_width > 0 and sidebar_width + 4 or 0)
+  local footprint = width + 2 + (sidebar_width > 0 and sidebar_width + 1 or 0)
   local anchor = popup.anchor
-  local row = anchor and anchor.row or math.floor((rows - total) / 2) - 1
-  local col = anchor and anchor.col or math.floor((columns - footprint) / 2)
+  local row = anchor and anchor.row or 3
+  local margin = math.min(10, math.floor((columns - footprint) / 2))
+  local col = anchor and anchor.col or columns - footprint - margin
   row = math.max(0, math.min(row, rows - vim.o.cmdheight - total))
   col = math.max(0, math.min(col, columns - footprint))
-  local top_height = math.max(total - M.INPUT_HEIGHT - 3, 3)
+  local body_height = math.max(total - M.INPUT_HEIGHT - 3, 3)
   return {
     width = width,
     footprint = footprint,
-    top = { row = row, col = col, height = top_height },
-    input = { row = row + top_height + 2, col = col },
+    input = { row = row, col = col, height = M.INPUT_HEIGHT },
+    body = { row = row + M.INPUT_HEIGHT + 2, col = col, height = body_height },
     side = sidebar_width > 0 and {
       row = row,
-      col = col + width + 4,
+      col = col + width + 1,
       width = sidebar_width,
       height = total - 2,
     } or nil,
@@ -221,9 +229,8 @@ local function geometry(popup)
 end
 
 ---Title chunks: name and location on the left, state chip on the right.
-local function title_chunks(popup, width)
-  -- The popup holds focus while it is open: the accent title.
-  local chunks = float.title("Ask " .. popup.title, true, width)
+local function title_chunks(popup, width, active)
+  local chunks = float.title("Ask " .. popup.title, active, width)
   local budget = width - api.nvim_strwidth("Ask " .. popup.title) - 6
   if popup.state then
     budget = budget - 14
@@ -248,21 +255,43 @@ local function title_chunks(popup, width)
   if filler < 1 then
     return chunks
   end
-  table.insert(chunks, float.rule(filler, true))
+  table.insert(chunks, float.rule(filler, active))
   table.insert(chunks, { text, state[2] })
-  table.insert(chunks, float.rule(1, true))
+  table.insert(chunks, float.rule(1, active))
   return chunks
 end
 
+local function chat_focused(popup)
+  local win = api.nvim_get_current_win()
+  return win == popup.input_win or win == popup.win
+end
+
+local function side_focused(popup)
+  local side = popup.sidebar
+  return side.visible and api.nvim_get_current_win() == side.win
+end
+
 local function draw_title(popup)
-  if popup.closed or not api.nvim_win_is_valid(popup.win) then
+  if popup.closed or not api.nvim_win_is_valid(popup.input_win) then
     return
   end
-  local width = api.nvim_win_get_width(popup.win)
-  api.nvim_win_set_config(popup.win, {
-    title = title_chunks(popup, width),
+  local width = api.nvim_win_get_width(popup.input_win)
+  api.nvim_win_set_config(popup.input_win, {
+    title = title_chunks(
+      popup,
+      width,
+      chat_focused(popup) or side_focused(popup)
+    ),
     title_pos = "left",
   })
+end
+
+local function frame_border(top, joined, focused)
+  local chars = vim.deepcopy(top and ui.TOP or ui.BOTTOM)
+  if joined then
+    chars[top and 3 or 5] = top and "┬" or "┴"
+  end
+  return ui.colored(chars, picker_layout.border_group(focused))
 end
 
 local function apply_window(win, buf, focus, config)
@@ -276,34 +305,70 @@ end
 local function layout_windows(popup)
   local size = geometry(popup)
   popup.footprint = size.footprint
+  local active = not popup.input_win
+    or chat_focused(popup)
+    or side_focused(popup)
   local base = { relative = "editor", style = "minimal", width = size.width }
-  local top = vim.tbl_extend("force", base, size.top, {
-    border = float.border(ui.TOP, true),
-    title = title_chunks(popup, size.width),
+  local input = vim.tbl_extend("force", base, size.input, {
+    border = frame_border(true, size.side, active),
+    title = title_chunks(popup, size.width, active),
     title_pos = "left",
   })
-  popup.win = apply_window(popup.win, popup.buf, false, top)
+  popup.input_win = apply_window(popup.input_win, popup.input_buf, true, input)
   local hints = size.side and WIDE_HINTS or HINTS
-  local input = vim.tbl_extend("force", base, size.input, {
-    height = M.INPUT_HEIGHT,
-    border = float.border(ui.BOTTOM, true),
+  local body = vim.tbl_extend("force", base, size.body, {
+    border = frame_border(false, size.side, active),
     footer = float.footer(hints, size.width),
     footer_pos = "center",
   })
-  popup.input_win = apply_window(popup.input_win, popup.input_buf, true, input)
+  popup.win = apply_window(popup.win, popup.buf, false, body)
   local side = size.side
     and vim.tbl_extend("force", base, size.side, {
-      border = float.border(ui.CHARS, false),
+      border = ui.colored(ui.CHARS, picker_layout.border_group(active)),
       hide = false,
-      title = float.title("Session", true, size.side.width),
+      zindex = 49,
+      title = float.title("Session", active, size.side.width),
       title_pos = "left",
       footer = float.footer(
-        { { "⏎", "open" }, { "e", "reuse" }, { "y", "copy" } },
+        { { "⏎", "open" }, { "e", "edit" }, { "y", "copy" } },
         size.side.width
       ),
       footer_pos = "center",
     })
   sidebar.place(popup, side)
+end
+
+local function shade(popup)
+  if
+    popup.closed
+    or not api.nvim_win_is_valid(popup.input_win)
+    or not api.nvim_win_is_valid(popup.win)
+  then
+    return
+  end
+  local active = chat_focused(popup) or side_focused(popup) or false
+  local side = popup.sidebar
+  if side.visible and api.nvim_win_is_valid(side.win) then
+    vim.wo[side.win].cursorline = side_focused(popup)
+  end
+  if popup.frame_active == active then
+    return
+  end
+  popup.frame_active = active
+  api.nvim_win_set_config(popup.input_win, {
+    border = frame_border(true, side.visible, active),
+  })
+  api.nvim_win_set_config(popup.win, {
+    border = frame_border(false, side.visible, active),
+  })
+  if side.visible and api.nvim_win_is_valid(side.win) then
+    api.nvim_win_set_config(side.win, {
+      border = ui.colored(ui.CHARS, picker_layout.border_group(active)),
+      title = float.title("Session", active),
+      title_pos = "left",
+    })
+  end
+  draw_title(popup)
 end
 
 local function window_options(popup)
@@ -423,6 +488,9 @@ local function on_done(popup, turn)
   end
   M.set_state(popup, turn.status ~= "done" and turn.status or nil)
   M.render(popup)
+  if popup.record and turn.status == "done" and vim.trim(turn.answer) ~= "" then
+    popup.record(turn, popup.location)
+  end
 end
 
 ---Send the question typed in the input window.
@@ -497,6 +565,35 @@ local function focus_input(popup)
   vim.cmd.startinsert({ bang = true })
 end
 
+local function editor_window(win)
+  return win
+    and api.nvim_win_is_valid(win)
+    and api.nvim_win_get_tabpage(win) == api.nvim_get_current_tabpage()
+    and api.nvim_win_get_config(win).relative == ""
+end
+
+local function back_to_editor(popup)
+  local win = popup.editor_win
+  if not editor_window(win) then
+    win = vim.iter(api.nvim_tabpage_list_wins(0)):find(editor_window)
+  end
+  if win then
+    vim.cmd.stopinsert()
+    api.nvim_set_current_win(win)
+  end
+end
+
+function M.toggle_focus(popup)
+  local win = api.nvim_get_current_win()
+  if chat_focused(popup) or win == popup.sidebar.win then
+    return back_to_editor(popup)
+  end
+  if editor_window(win) then
+    popup.editor_win = win
+  end
+  focus_input(popup)
+end
+
 local function edit_draft(popup, text)
   if draft(popup) ~= "" then
     return vim.notify(
@@ -525,6 +622,31 @@ local function jump(popup, index)
   local row = popup.turn_rows[index]
   if row then
     show_row(popup, row)
+  end
+end
+
+local function jump_answer(popup, index)
+  local row = popup.answer_rows[index] or popup.turn_rows[index]
+  if row then
+    show_row(popup, row)
+  end
+end
+
+local function open_history(popup)
+  vim.cmd.stopinsert()
+  popup.open_history()
+end
+
+local function jump_turn(popup, direction)
+  local row = api.nvim_win_get_cursor(popup.win)[1]
+  local first, last = 1, #popup.turn_rows
+  if direction < 0 then
+    first, last = last, first
+  end
+  for index = first, last, direction do
+    if (popup.turn_rows[index] - row) * direction > 0 then
+      return jump(popup, index)
+    end
   end
 end
 
@@ -584,6 +706,8 @@ local function actions(popup)
     backend = switch_backend,
     follow = toggle_follow,
     session = sidebar.focus,
+    history = popup.open_history and open_history or nil,
+    editor = back_to_editor,
   })
 end
 
@@ -592,7 +716,8 @@ local function setup_sidebar(popup)
     actions = actions,
     follow = toggle_follow,
     context = show_context,
-    jump = jump,
+    jump = jump_answer,
+    history = popup.open_history and open_history or nil,
     edit_turn = function(state, index)
       edit_draft(state, state.conversation.turns[index].question)
     end,
@@ -660,6 +785,12 @@ local function set_keys(popup)
   map(buf, "n", "o", function()
     toggle_excerpt(popup)
   end, "Show or collapse the excerpt")
+  map(buf, "n", "[q", function()
+    jump_turn(popup, -1)
+  end, "Previous question")
+  map(buf, "n", "]q", function()
+    jump_turn(popup, 1)
+  end, "Next question")
 end
 
 local function watch_windows(popup)
@@ -685,7 +816,17 @@ local function watch_windows(popup)
         and api.nvim_win_is_valid(popup.win)
       then
         layout_windows(popup)
+        popup.frame_active = nil
+        shade(popup)
       end
+    end,
+  })
+  api.nvim_create_autocmd("WinEnter", {
+    group = popup.group,
+    callback = function()
+      vim.schedule(function()
+        shade(popup)
+      end)
     end,
   })
 end
@@ -702,6 +843,7 @@ function M.open(fields)
     closed = false,
     frame = 0,
     autoscroll = true,
+    editor_win = api.nvim_get_current_win(),
   })
   popup.buf = new_buffer("conversation")
   popup.input_buf = new_buffer("question")
@@ -714,6 +856,7 @@ function M.open(fields)
   set_keys(popup)
   require("iara.extras.ai.drag").setup(popup, sidebar.click)
   watch_windows(popup)
+  shade(popup)
   M.render(popup)
   if popup.unavailable then
     notice(popup, "✗ " .. popup.unavailable, "IaraAskError")

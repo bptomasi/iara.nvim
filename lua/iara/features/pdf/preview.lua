@@ -6,6 +6,19 @@ local api = vim.api
 
 local M = {}
 
+---A file version, preview geometry and current revision of its buffer.
+function M.target(preview, path)
+  local win, buf = preview.win.win, preview.win.buf
+  local key = {
+    cache.identity(path, "preview") or path,
+    win,
+    buf,
+    api.nvim_win_get_width(win),
+    api.nvim_win_get_height(win),
+  }
+  return key, api.nvim_buf_get_changedtick(buf)
+end
+
 local function dimensions(path)
   local file = assert(io.open(path, "rb"))
   if vim.endswith(path, ".ppm") then
@@ -28,7 +41,12 @@ local function dimensions(path)
   return uint(17), uint(21)
 end
 
-local function draw(preview, image_path, on_error)
+local function present(state, preview, lines)
+  preview:set_lines(lines)
+  state.tick = api.nvim_buf_get_changedtick(preview.win.buf)
+end
+
+local function draw(state, preview, image_path, on_error)
   local w, h = dimensions(image_path)
   local win = preview.win.win
   local gutter = vim.fn.getwininfo(win)[1].textoff
@@ -36,7 +54,7 @@ local function draw(preview, image_path, on_error)
   local rows = api.nvim_win_get_height(win)
   local width, height =
     graphics.fit(w / h, math.max(1, cols - 2), math.max(1, rows - 2))
-  preview:set_lines({ "" })
+  present(state, preview, { "" })
   return graphics.picture(image_path, win, preview.win.buf, {
     x = math.floor((cols - width) / 2),
     y = math.floor((rows - height) / 2),
@@ -51,7 +69,7 @@ local function show_text(state, preview, path)
   state.job = source.text(path, 1, function(lines, err)
     state.job = nil
     if not state.closed and preview.win:valid() then
-      preview:set_lines(lines or { err or "Could not preview this PDF." })
+      present(state, preview, lines or { err or "Could not preview this PDF." })
     end
   end)
 end
@@ -63,7 +81,7 @@ local function finish(state, preview, path, image_path)
   end
   if image_path then
     state.image_path = image_path
-    local ok, picture = pcall(draw, preview, image_path, function()
+    local ok, picture = pcall(draw, state, preview, image_path, function()
       if not state.closed and preview.win:valid() then
         state.picture:clear()
         state.picture = nil
@@ -101,7 +119,7 @@ local function rendered(state, preview, path, image, bytes)
 end
 
 function M.open(preview, path)
-  local state = {}
+  local state = { tick = api.nvim_buf_get_changedtick(preview.win.buf) }
   local available = graphics.available()
   local cell = available and graphics.size()
   if not cell then

@@ -287,7 +287,6 @@ for name, target in pairs({
   IaraAskError = "DiagnosticError",
   IaraAskSection = "Title",
   IaraAskExcerpt = "NormalFloat",
-  IaraAskSidebar = "NormalFloat",
   IaraAskSidebarSource = "Title",
   IaraAskSidebarDone = "DiagnosticOk",
   IaraAskQuestion = "Special",

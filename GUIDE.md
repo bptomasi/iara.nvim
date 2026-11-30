@@ -503,6 +503,8 @@ into the agent yourself.
 | --- | --- | --- |
 | `Space ai` (Visual) | `:'<,'>IaraAsk [question]` | Ask AI (Codex by default) |
 | `Space ac` (Visual) | | Ask Claude in a popup |
+| `Space aq` | `:IaraAskFocus` | Focus the open conversation or editor |
+| `Space ah` | `:IaraAskHistory [query]` | Search and reopen answers |
 
 Select text (Visual mode or the mouse), press `Space ai`, type a
 question, and press Enter. Codex streams its answer into the popup.
@@ -510,25 +512,39 @@ When Codex is unavailable, the default tries Claude Code.
 Use `Space ac` to choose Claude explicitly.
 
 Inside the popup, `Enter` asks, `Ctrl-j` adds a line and `Ctrl-c`
-cancels an answer in progress. `Ctrl-g` opens the action menu for
-code or PDF text. Pick a suggested question to edit it before sending,
+cancels an answer in progress. `Ctrl-g` opens templates for code review,
+tests and refactoring, or study cards and quizzes for PDFs and notes.
+Pick a suggested question to edit it before sending,
 reuse the last question, copy the answer or conversation, or switch
 between Codex and Claude. `Esc` closes the popup from either pane.
 In a wide terminal, the session sidebar shows the source, quick actions
 and the status of each question. `Ctrl-l` focuses it. Click or press
-`Enter` on a question to jump to it, `e` to reuse it, or `y` to copy its
-answer. In a narrow terminal, `Ctrl-l` opens the session menu.
+`Enter` on a question to jump to its answer, `e` to reuse it, or `y` to
+copy its answer. In a narrow terminal, `Ctrl-l` opens the session menu.
 Pause auto-scroll from the sidebar or action menu to read an earlier
 answer while a new one streams.
 Drag the top border with the left mouse button to move the workspace.
-`Tab` switches between the conversation and input, `i` edits the question,
+Use `Space aq` from the editor to resume a conversation left in a corner.
+Inside Ask AI, use **Back to editor** in the `Ctrl-g` menu to keep the
+conversation open while working on the file. `Tab` switches between the
+conversation and input. In the conversation, `[q` and `]q` jump to
+earlier or later questions, and `i` edits the draft.
 `y` copies the answer, `o` shows the whole excerpt and `q` also closes
 in Normal mode. Each follow-up sends the excerpt and earlier answers.
 
+Open the history with `Space ah` or **Search saved history** in the
+sidebar. Use `i` to search by question, source, provider or date. Preview
+the answer as you move through the results. `Enter` opens the full answer
+in a read-only Markdown split, with the cursor on the answer. Press `*`
+to mark an answer as a favorite, `b` to filter favorites or `d` to delete
+an entry after confirmation.
+
 Each question runs the CLI once, read-only and without tools (Claude
 Code with no tools and no MCP servers, Codex in its read-only sandbox),
-with your sign-in; Iara stores nothing and never inserts the answer into
-a buffer. Override the backend for `Space ai` and `:IaraAsk` with
+with your sign-in. Iara saves completed questions, answers and their
+source labels in its local state directory. The selected excerpt stays
+in memory. Set `extras = { ai = { history = false } }` to stop saving new
+answers. Override the backend for `Space ai` and `:IaraAsk` with
 `extras = { ai = { backend = "claude" } }`. `argv` changes the command
 for the configured backend, and `timeout_ms` sets its deadline
 (default 180000).

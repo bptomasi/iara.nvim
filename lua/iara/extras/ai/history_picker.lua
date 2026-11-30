@@ -1,0 +1,277 @@
+--- Browse completed Ask AI answers and open them beside the source.
+local history = require("iara.extras.ai.history")
+local layout = require("iara.features.picker.layout")
+local modal = require("iara.features.picker.modal")
+
+local M = {}
+local api = vim.api
+
+local HINTS = {
+  normal = {
+    { "j/k", "move" },
+    { "i", "search" },
+    { "⏎", "open answer" },
+    { "*", "favorite" },
+    { "b", "favorites" },
+    { "d", "delete" },
+  },
+  insert = {
+    { "Esc", "normal" },
+    { "⏎", "open answer" },
+    { "^f/^b", "scroll preview" },
+  },
+}
+
+local function warn(err)
+  vim.notify("Iara: " .. err, vim.log.levels.WARN)
+end
+
+local function metadata(entry)
+  local backend = entry.backend == "claude" and "Claude" or "Codex"
+  return ("%s  ·  %s"):format(backend, os.date("%Y-%m-%d %H:%M", entry.time))
+end
+
+local function document(entry)
+  local record, err = history.read(entry.id)
+  if not record then
+    return nil, err
+  end
+  local lines = { "# Question", "", metadata(entry), entry.source, "" }
+  vim.list_extend(lines, vim.split(record.question, "\n", { plain = true }))
+  vim.list_extend(lines, { "", "## Answer", "" })
+  local answer_row = #lines + 1
+  vim.list_extend(lines, vim.split(record.answer, "\n", { plain = true }))
+  return lines, answer_row
+end
+
+local function editor_window()
+  local current = api.nvim_get_current_win()
+  if api.nvim_win_get_config(current).relative == "" then
+    return current
+  end
+  return vim.iter(api.nvim_tabpage_list_wins(0)):find(function(win)
+    return api.nvim_win_get_config(win).relative == ""
+  end)
+end
+
+local function open_answer(lines, row)
+  local target = editor_window()
+  if not target then
+    return warn("could not find an editor window for the saved answer")
+  end
+  local buf = api.nvim_create_buf(false, true)
+  local direction = api.nvim_win_get_width(target) >= 110 and "right" or "below"
+  local ok, win = pcall(api.nvim_open_win, buf, true, {
+    split = direction,
+    win = target,
+  })
+  if not ok then
+    api.nvim_buf_delete(buf, { force = true })
+    return warn("could not open the saved answer: " .. win)
+  end
+  api.nvim_buf_set_name(buf, ("iara-ask://%d/saved-answer"):format(buf))
+  api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+  local bo = vim.bo[buf]
+  bo.bufhidden = "wipe"
+  bo.filetype = "markdown"
+  bo.modifiable = false
+  vim.wo[win].wrap = true
+  vim.wo[win].linebreak = true
+  vim.keymap.set("n", "q", "<Cmd>close<CR>", {
+    buffer = buf,
+    desc = "Close the saved answer",
+  })
+  api.nvim_win_set_cursor(win, { row, 0 })
+  vim.cmd.normal({ args = { "zt" }, bang = true })
+end
+
+local function confirm(picker, entry)
+  if not entry then
+    return
+  end
+  local lines, row = document(entry)
+  if not lines then
+    return warn(row)
+  end
+  if picker then
+    picker:close()
+  end
+  vim.schedule(function()
+    open_answer(lines, row)
+  end)
+end
+
+local function preview(ctx)
+  ctx.preview:reset()
+  ctx.preview:set_title("Saved answer")
+  local entry = ctx.item
+  local record, err = history.read(entry.id)
+  if not record then
+    return ctx.preview:notify(err, "warn")
+  end
+  local lines = { "# " .. entry.title, "", metadata(entry), entry.source, "" }
+  vim.list_extend(lines, vim.split(record.answer, "\n", { plain = true }))
+  ctx.preview:set_lines(lines)
+  ctx.preview:highlight({ ft = "markdown" })
+end
+
+local function format(entry)
+  local star = entry.saved and " ★ " or "   "
+  return {
+    { star, "IaraSearchTitle" },
+    { entry.title },
+    { "  " .. vim.fs.basename(entry.source), "IaraSearchCrumb" },
+  }
+end
+
+local function items(entries, favorites)
+  local result = {}
+  for _, entry in ipairs(entries) do
+    if not favorites or entry.saved then
+      result[#result + 1] = {
+        id = entry.id,
+        title = entry.title,
+        source = entry.source,
+        backend = entry.backend,
+        time = entry.time,
+        saved = entry.saved,
+        text = table.concat(
+          { entry.title, entry.source, metadata(entry) },
+          " "
+        ),
+      }
+    end
+  end
+  return result
+end
+
+local function set_favorite(picker, entry, state)
+  if not entry then
+    return
+  end
+  local saved = not entry.saved
+  local ok, err = history.set_saved(entry.id, saved)
+  if not ok then
+    return warn(err)
+  end
+  for _, record in ipairs(state.entries) do
+    if record.id == entry.id then
+      record.saved = saved
+      break
+    end
+  end
+  picker:find()
+end
+
+local function delete_entry(picker, entry, state)
+  if not entry then
+    return
+  end
+  vim.ui.select({ "Keep answer", "Delete answer" }, {
+    prompt = "Remove this question from local history?",
+  }, function(choice)
+    if choice ~= "Delete answer" then
+      return
+    end
+    local ok, err = history.remove(entry.id)
+    if not ok then
+      return warn(err)
+    end
+    state.entries = vim.tbl_filter(function(record)
+      return record.id ~= entry.id
+    end, state.entries)
+    picker:find()
+  end)
+end
+
+local function picker_actions(state, controls)
+  local actions = controls:actions()
+  actions.iara_save_answer = function(picker, entry)
+    set_favorite(picker, entry, state)
+  end
+  actions.iara_saved_answers = function(picker)
+    state.favorites = not state.favorites
+    picker.title = state.favorites and "Favorite answers" or "Ask AI history"
+    picker:find()
+  end
+  actions.iara_delete_answer = function(picker, entry)
+    delete_entry(picker, entry, state)
+  end
+  return actions
+end
+
+local function picker_keys(window)
+  local keys = modal.keys(window)
+  keys["*"] = "iara_save_answer"
+  keys.b = "iara_saved_answers"
+  keys.d = "iara_delete_answer"
+  for _, key in ipairs({ "s", "v", "<c-s>", "<c-v>", "<c-t>", "<c-q>" }) do
+    keys[key] = false
+  end
+  return keys
+end
+
+local function open_picker(snacks, query, entries)
+  modal.define_highlights()
+  layout.define_highlights()
+  local controls = modal.new()
+  local state = { entries = entries, favorites = false }
+  return snacks.picker.pick({
+    title = "Ask AI history",
+    pattern = query,
+    finder = function()
+      return items(state.entries, state.favorites)
+    end,
+    format = format,
+    preview = preview,
+    confirm = confirm,
+    actions = picker_actions(state, controls),
+    prompt = " ❯ ",
+    show_empty = true,
+    focus = "list",
+    layout = { layout = layout.layout() },
+    win = {
+      input = { keys = picker_keys("input") },
+      list = { keys = picker_keys("list"), wo = layout.list_wo() },
+      preview = { wo = { wrap = true, linebreak = true } },
+    },
+    on_show = function(picker)
+      controls:attach(picker)
+      controls:decorate(picker, HINTS)
+    end,
+  })
+end
+
+local function fallback(query, entries)
+  local candidates = vim.tbl_filter(function(entry)
+    return entry.text:lower():find(query:lower(), 1, true) ~= nil
+  end, items(entries, false))
+  if #candidates == 0 then
+    return vim.notify("Iara: no saved questions match", vim.log.levels.INFO)
+  end
+  vim.ui.select(candidates, {
+    prompt = "Ask AI history",
+    format_item = function(entry)
+      return entry.title .. " · " .. vim.fs.basename(entry.source)
+    end,
+  }, function(entry)
+    confirm(nil, entry)
+  end)
+end
+
+function M.open(query)
+  local entries, err = history.list()
+  if not entries then
+    return warn(err)
+  end
+  if #entries == 0 then
+    return vim.notify("Iara: no saved questions yet", vim.log.levels.INFO)
+  end
+  local ok, snacks = pcall(require, "snacks")
+  if ok and snacks.picker then
+    return open_picker(snacks, query or "", entries)
+  end
+  fallback(query or "", entries)
+end
+
+return M

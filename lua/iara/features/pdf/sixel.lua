@@ -426,8 +426,11 @@ local function scroll_pages(win, before, region)
 end
 
 local function stale_region(before, same, preview)
-  if not same or preview then
+  if not same then
     return before
+  end
+  if preview then
+    return nil
   end
   for _, slice in ipairs(before.slices) do
     if slice.source then

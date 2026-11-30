@@ -1,5 +1,6 @@
 --- Context, quick actions and a navigable index of the current conversation.
 local float = require("iara.core.float")
+local layout = require("iara.features.picker.layout")
 local api = vim.api
 local M = {}
 
@@ -16,7 +17,7 @@ end
 
 local function history(popup, rows, handlers)
   add(rows, "", nil)
-  add(rows, "Questions", "IaraAskSection")
+  add(rows, "This conversation", "IaraAskSection")
   local turns = popup.conversation.turns
   if #turns == 0 then
     add(rows, "No questions yet", "IaraAskMeta")
@@ -53,6 +54,9 @@ local function entries(popup)
   add(rows, "", nil)
   add(rows, "Quick actions", "IaraAskSection")
   add(rows, "Actions and templates", nil, handlers.actions)
+  if handlers.history then
+    add(rows, "Search saved history", nil, handlers.history)
+  end
   local follow = popup.autoscroll and "Pause auto-scroll"
     or "Resume auto-scroll"
   add(rows, follow, nil, handlers.follow)
@@ -65,7 +69,7 @@ end
 
 local function present(row, width)
   local prefix = row.run and (row.turn and " " or " › ") or " "
-  return float.truncate(prefix .. row.text, width - 1)
+  return float.truncate(prefix .. row.text, width - layout.BAR_WIDTH - 1)
 end
 
 function M.render(popup)
@@ -167,8 +171,10 @@ function M.place(popup, config)
     side.win = api.nvim_open_win(side.buf, false, config)
     local wo = vim.wo[side.win]
     wo.wrap = false
-    wo.cursorline = true
-    wo.winhighlight = "Normal:IaraAskSidebar,NormalNC:IaraAskSidebar,"
+    wo.cursorline = false
+    wo.cursorlineopt = "line"
+    wo.statuscolumn = layout.BAR
+    wo.winhighlight = "Normal:NormalFloat,NormalNC:NormalFloat,"
       .. "CursorLine:IaraSearchSelection"
   end
   M.render(popup)

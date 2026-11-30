@@ -1681,6 +1681,8 @@ by "success". Every exit is still reported with its status.
 function M.ask(opts) end
 ---@return IaraAiPopup|nil The open popup.
 function M.current() end
+---Search completed questions and answers stored in local state.
+function M.history(query) end
 ---Close the popup and cancel its request.
 function M.close() end
 ---No-op unless `extras.ai` is enabled. Starts no process.
@@ -1723,6 +1725,11 @@ an empty "done" answer.
 Pressing Enter sends the visible question and excerpt to a separate
 one-shot process. The popup owns this process and the response buffer.
 Press `y` to copy the answer.
+
+Completed answers are indexed in `stdpath("state")/iara/ask-history`.
+Each record stores the question, answer, source label, provider and date.
+Set `extras.ai.history` to `false` to stop recording new answers.
+`<leader>ah` and `:IaraAskHistory [query]` open the local history picker.
 
 ## 13. Tooling and baseline
 

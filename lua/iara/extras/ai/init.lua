@@ -16,6 +16,7 @@
 ---     backend = "claude",      -- or "codex"; default: the first found
 ---     argv = { "claude" },     -- command before the one-shot arguments
 ---     timeout_ms = 180000,     -- deadline of one answer
+---     history = true,          -- keep completed answers locally
 ---   } }
 --- `argv` needs `backend` and is refused when it contains an argument
 --- that bypasses or widens permissions, tools, or the sandbox.
@@ -26,10 +27,11 @@ local M = { PDF_SELECTION_LIMIT = 64 * 1024 }
 
 local DEFAULT_TIMEOUT_MS = 180000
 
-local FIELDS = { backend = true, argv = true, timeout_ms = true }
+local FIELDS =
+  { backend = true, argv = true, timeout_ms = true, history = true }
 
----@type { backend: string?, argv: string[]?, timeout_ms: integer }
-local options = { timeout_ms = DEFAULT_TIMEOUT_MS }
+local defaults = { timeout_ms = DEFAULT_TIMEOUT_MS, history = true }
+local options = defaults
 
 local configured = false
 local map_pdf_selection = false
@@ -77,13 +79,14 @@ local function field_problem(settings, key)
     return "timeout_ms must be a number >= 1000"
   elseif key == "argv" then
     return argv_problem(settings)
+  elseif key == "history" and type(value) ~= "boolean" then
+    return "history must be a boolean"
   end
   return nil
 end
 
 ---Read `extras.ai`; each invalid field is reported and ignored.
 local function read_options(settings)
-  options = { timeout_ms = DEFAULT_TIMEOUT_MS }
   local valid = {}
   for key in pairs(settings) do
     local problem = field_problem(settings, key)
@@ -93,7 +96,7 @@ local function read_options(settings)
       valid[key] = settings[key]
     end
   end
-  options = vim.tbl_extend("force", options, vim.deepcopy(valid))
+  options = vim.tbl_extend("force", defaults, vim.deepcopy(valid))
 end
 
 local function command_for(name)
@@ -150,6 +153,17 @@ local function project_dir(bufnr)
   return vim.uv.cwd()
 end
 
+function M.history(query)
+  require("iara.extras.ai.history_picker").open(query)
+end
+
+local function record_answer(turn, label)
+  local id, err = require("iara.extras.ai.history").save(turn, label)
+  if not id then
+    notify("could not save the answer to history: " .. err, vim.log.levels.WARN)
+  end
+end
+
 local function open_popup(context, excerpt, payload, requested)
   local name, command, unavailable = choose_backend(requested)
   local popup = require("iara.extras.ai.popup")
@@ -171,6 +185,8 @@ local function open_popup(context, excerpt, payload, requested)
     source = excerpt.source,
     resolve_backend = choose_backend,
     unavailable = unavailable,
+    open_history = M.history,
+    record = options.history and record_answer or nil,
     on_close = function()
       if excerpt.id then
         context.release(excerpt.id)
@@ -275,6 +291,13 @@ function M.current()
   return current
 end
 
+function M.focus()
+  if not current then
+    return notify("no open AI conversation", vim.log.levels.INFO)
+  end
+  require("iara.extras.ai.popup").toggle_focus(current)
+end
+
 ---Close the open popup (cancelling its request), if any.
 function M.close()
   if current then
@@ -304,6 +327,12 @@ local function create_command()
     nargs = "*",
     desc = "Ask AI about the selected lines (optional question)",
   })
+  vim.api.nvim_create_user_command("IaraAskFocus", M.focus, {
+    desc = "Switch focus between Ask AI and the editor",
+  })
+  vim.api.nvim_create_user_command("IaraAskHistory", function(args)
+    M.history(args.args)
+  end, { nargs = "*", desc = "Search the local Ask AI history" })
 end
 
 local function map_selection(keymaps, lhs, desc, rhs)
@@ -313,6 +342,14 @@ local function map_selection(keymaps, lhs, desc, rhs)
 end
 
 local function create_mappings(keymaps)
+  if keymaps["n <leader>aq"] == nil then
+    vim.keymap.set("n", "<leader>aq", M.focus, { desc = "Focus Ask AI" })
+  end
+  if keymaps["n <leader>ah"] == nil then
+    vim.keymap.set("n", "<leader>ah", function()
+      M.history()
+    end, { desc = "Search Ask AI history" })
+  end
   map_selection(keymaps, "<leader>ai", "Ask AI about the selection", M.ask)
   map_selection(
     keymaps,

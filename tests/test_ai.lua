@@ -67,6 +67,7 @@ local CHILD_HELPERS = [[
 local fake_bin, log, config = ...
 vim.env.PATH = fake_bin
 vim.env.FAKE_LOG = log
+vim.env.XDG_STATE_HOME = vim.fs.dirname(log) .. "/state"
 vim.g.mapleader = " "
 _G.messages = {}
 vim.notify = function(message) table.insert(_G.messages, message) end
@@ -112,7 +113,7 @@ function _G.wait_status(index, status)
 end
 
 function _G.title()
-  local chunks = vim.api.nvim_win_get_config(ai.current().win).title
+  local chunks = vim.api.nvim_win_get_config(ai.current().input_win).title
   return table.concat(vim.tbl_map(function(c) return c[1] end, chunks))
 end
 ]]
@@ -233,9 +234,9 @@ local T = MiniTest.new_set({
 
 local function embedded_positions()
   return embedded:lua([[
-    local top = vim.api.nvim_win_get_config(_G.popup.win)
-    local input = vim.api.nvim_win_get_config(_G.popup.input_win)
-    return { top.row, top.col, input.row, input.col }
+    local top = vim.api.nvim_win_get_config(_G.popup.input_win)
+    local body = vim.api.nvim_win_get_config(_G.popup.win)
+    return { top.row, top.col, body.row, body.col }
   ]])
 end
 
@@ -310,7 +311,7 @@ T["clicking a question in the sidebar jumps to the conversation"] = function()
     embedded:lua([[
     local popup = _G.popup
     return vim.api.nvim_get_current_win() == popup.win
-      and vim.api.nvim_win_get_cursor(popup.win)[1] == popup.turn_rows[1]
+      and vim.api.nvim_win_get_cursor(popup.win)[1] == popup.answer_rows[1]
   ]]),
     true
   )
@@ -616,14 +617,15 @@ T["draws one straight frame split by the question"] = function()
   ask_lines("Explain")
   local borders = run([[
     local popup = ai.current()
-    return { vim.api.nvim_win_get_config(popup.win).border,
-      vim.api.nvim_win_get_config(popup.input_win).border }
+    local prompt = vim.api.nvim_win_get_config(popup.input_win)
+    local body = vim.api.nvim_win_get_config(popup.win)
+    local side = vim.api.nvim_win_get_config(popup.sidebar.win)
+    return { prompt.border, body.border, side.col - prompt.col - prompt.width,
+      body.row - prompt.row - prompt.height }
   ]])
-  -- The popup holds the focus: the whole frame is the focus color.
-  local float = require("iara.core.float")
-  local ui = require("iara.core.ui")
-  eq(borders[1], float.border(ui.TOP, true))
-  eq(borders[2], float.border(ui.BOTTOM, true))
+  eq(borders[1][3], { "┬", "IaraSearchBorderFocus" })
+  eq(borders[2][5], { "┴", "IaraSearchBorderFocus" })
+  eq({ borders[3], borders[4] }, { 1, 2 })
   local lines = vim.split(tostring(child.get_screenshot()), "\n")
   local frame = {}
   for _, line in ipairs(lines) do
@@ -637,9 +639,37 @@ T["draws one straight frame split by the question"] = function()
   local screen = table.concat(lines, "\n")
   match(screen, "┌─ Ask Codex  sample%.lua:2%-3 ")
   match(screen, "⏎ ask · %^g actions · %^l session · Esc close")
-  match(screen, "┌─ Session")
+  match(screen, "┬─ Session")
   match(screen, "✓ 1%. Explain")
   match(screen, "│ ❯ ")
+  eq(
+    screen:find("Ask about this selection", 1, true)
+      < screen:find("▎ Selection", 1, true),
+    true
+  )
+end
+
+T["the whole frame follows focus and hides context delimiters"] = function()
+  start()
+  child.o.columns, child.o.lines = 120, 35
+  ask_lines("Explain")
+  local function borders()
+    return run([[
+      local popup = ai.current()
+      return vim.tbl_map(function(win)
+        return vim.api.nvim_win_get_config(win).border[2][2]
+      end, { popup.input_win, popup.win, popup.sidebar.win })
+    ]])
+  end
+  local active = "IaraSearchBorderFocus"
+  local idle = "IaraSearchBorder"
+  eq(borders(), { active, active, active })
+  local screen = tostring(child.get_screenshot())
+  eq(screen:find("```lua", 1, true), nil)
+  child.type_keys("<C-l>")
+  eq(borders(), { active, active, active })
+  run("ai.focus()")
+  eq(borders(), { idle, idle, idle })
 end
 
 T["y copies the answer and o shows the whole excerpt"] = function()
@@ -688,6 +718,19 @@ local function question()
   ]])
 end
 
+T["focus returns to the editor without closing the conversation"] = function()
+  start()
+  local editor = child.api.nvim_get_current_win()
+  child.type_keys("2GVj", " ai", "keep the draft")
+  choose_action("Back to editor")
+  eq(child.api.nvim_get_current_win(), editor)
+  child.type_keys("Go", "editing with Ask AI open", "<Esc>")
+  eq(child.fn.getline("$"), "editing with Ask AI open")
+  child.type_keys(" aq")
+  eq(child.api.nvim_get_current_win(), run("return ai.current().input_win"))
+  eq(question(), "keep the draft")
+end
+
 local function select_turn(index)
   child.type_keys("<C-l>")
   run(
@@ -722,8 +765,20 @@ T["session sidebar can jump to, copy and reuse an earlier turn"] = function()
     run([[
     local popup = ai.current()
     return vim.api.nvim_get_current_win() == popup.win
-      and vim.api.nvim_win_get_cursor(popup.win)[1] == popup.turn_rows[1]
+      and vim.api.nvim_win_get_cursor(popup.win)[1] == popup.answer_rows[1]
   ]]),
+    true
+  )
+  child.type_keys("]q")
+  eq(
+    run([=[return vim.api.nvim_win_get_cursor(0)[1]
+    == ai.current().turn_rows[2]]=]),
+    true
+  )
+  child.type_keys("[q")
+  eq(
+    run([=[return vim.api.nvim_win_get_cursor(0)[1]
+    == ai.current().turn_rows[1]]=]),
     true
   )
   select_turn(1)
@@ -752,6 +807,81 @@ T["session sidebar adapts without losing the draft"] = function()
   run([[vim.o.columns = 120; vim.api.nvim_exec_autocmds("VimResized", {})]])
   eq(run("return ai.current().sidebar.visible"), true)
   eq(question(), "keep this draft")
+end
+
+T["history survives the popup and opens at the selected answer"] = function()
+  start()
+  ask_lines("Find this question")
+  eq(run("return wait_status(1, 'done')"), "done")
+  child.type_keys("Another question", "<CR>")
+  eq(run("return wait_status(2, 'done')"), "done")
+  child.type_keys("<Esc>")
+  eq(
+    run([[
+    local history = require("iara.extras.ai.history")
+    local entries = assert(history.list())
+    local record = assert(history.read(entries[2].id))
+    vim.ui.select = function(items, _, choose)
+      assert(#items == 1 and items[1].id == entries[2].id)
+      choose(items[1])
+    end
+    vim.cmd.IaraAskHistory("Find this question")
+    local opened = vim.wait(2000, function()
+      return vim.bo.filetype == "markdown"
+    end)
+    return { entries[1].title, entries[2].title, record.question,
+      record.answer, opened, vim.bo.modifiable, vim.fn.getline(".") }
+  ]]),
+    {
+      "Another question",
+      "Find this question",
+      "Find this question",
+      "Codex **answer**",
+      true,
+      false,
+      "Codex **answer**",
+    }
+  )
+end
+
+T["favorites survive reload and deletion removes the record"] = function()
+  start()
+  eq(
+    run([[
+    local name = "iara.extras.ai.history"
+    local history = require(name)
+    local id = assert(history.save({
+      question = "What is an iterator?", answer = "An object",
+      backend = "claude",
+    }, "sample.lua:2"))
+    assert(history.set_saved(id, true))
+    package.loaded[name] = nil
+    history = require(name)
+    local saved = assert(history.list())[1]
+    assert(history.remove(id))
+    return { saved.saved, saved.source, #assert(history.list()),
+      history.read(id) == nil }
+  ]]),
+    { true, "sample.lua:2", 0, true }
+  )
+end
+
+T["history can be disabled and failed answers are never saved"] = function()
+  start()
+  run("vim.env.FAKE_MODE = 'fail'")
+  ask_lines("This request fails")
+  eq(run("return wait_status(1, 'failed')"), "failed")
+  eq(run("return #require('iara.extras.ai.history').list()"), 0)
+  child.type_keys("<Esc>")
+  run([[
+    package.loaded['iara.extras.ai'] = nil
+    ai = require('iara.extras.ai')
+    ai.setup({ extras = { ai = { history = false } } })
+    vim.env.FAKE_MODE = nil
+  ]])
+  ask_lines("Do not keep this question")
+  eq(run("return wait_status(1, 'done')"), "done")
+  eq(run("return #require('iara.extras.ai.history').list()"), 0)
 end
 
 T["code actions draft, switch providers, reuse and copy"] = function()
@@ -790,6 +920,19 @@ T["PDF actions show prose and prepare a document question"] = function()
   eq(question(), "Summarize the main points of this passage.")
   choose_action("Explain the passage")
   eq(question(), "Summarize the main points of this passage.")
+  eq(read(log .. ".argv"), nil)
+  run("vim.api.nvim_buf_set_lines(ai.current().input_buf, 0, -1, false, {})")
+  choose_action("Quiz me")
+  match(question(), "Ask one question about this passage")
+  eq(read(log .. ".argv"), nil)
+end
+
+T["text notes offer study templates"] = function()
+  local log = start()
+  child.bo.filetype = "markdown"
+  child.type_keys("2GVj", " ai")
+  choose_action("Make study cards")
+  match(question(), "Create short question%-and%-answer cards")
   eq(read(log .. ".argv"), nil)
 end
 

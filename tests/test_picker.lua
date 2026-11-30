@@ -272,6 +272,39 @@ T["preview"]["PDFs use the first page and respect the capability"] = function()
   wait_lines({ "Binary file: no preview." })
 end
 
+T["preview"]["reuses the pending and displayed PDF"] = function()
+  local path = write("stable.pdf", "%PDF fixture\0")
+  child.lua([[
+    local source = require("iara.features.pdf.source")
+    _G.loads = 0
+    source.text = function(_, _, done)
+      _G.loads = _G.loads + 1
+      _G.publish = function() done({ "PDF first page" }) end
+      return { cancel = function() end }
+    end
+  ]])
+  local function show_twice()
+    child.lua(
+      [[
+      previewer:show(preview, { path = ... })
+      previewer:show(preview, { path = ... })
+    ]],
+      { path }
+    )
+  end
+  show_twice()
+  wait_true("_G.loads == 1")
+  show_twice()
+  child.lua("_G.publish()")
+  wait_lines({ "PDF first page" })
+  show_twice()
+  eq(child.lua_get("_G.loads"), 1)
+  wait_lines({ "PDF first page" })
+  helpers.write_file(path, "%PDF changed fixture\0")
+  show_twice()
+  wait_true("_G.loads == 2")
+end
+
 T["preview"]["shows the start of a minified file"] = function()
   local path = write("min.json", ('{"k":1},'):rep(40000))
   child.lua("previewer:show(preview, { path = ... })", { path })
