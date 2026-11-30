@@ -879,6 +879,7 @@ graphical["PDF selection follows lines and survives zoom"] = function()
   child.type_keys("jl")
   wait_marks(3)
   local before = child.lua_get("pdf_control().marks()")
+  eq(before[3].left, before[2].right)
   local width = child.lua_get("pdf_control().slot.width")
   child.type_keys("2+")
   wait_drawings(function()
@@ -888,6 +889,88 @@ graphical["PDF selection follows lines and survives zoom"] = function()
   child.type_keys('"ay')
   wait_marks(0)
   eq(child.fn.getreg("a"), "First line\nSe")
+end
+
+local function wait_ai_popup()
+  eq(
+    vim.wait(5000, function()
+      return child.lua_get("require('iara.extras.ai').current() ~= nil")
+    end, 20),
+    true
+  )
+end
+
+graphical["PDF selection opens Ask AI without changing registers"] = function()
+  child.lua([[
+    vim.g.mapleader = " "
+    require("iara.extras.ai").setup({ extras = { ai = true } })
+    vim.fn.setreg('"', "previous text")
+  ]])
+  selection_controls()
+  child.type_keys("v")
+  wait_marks(2)
+  child.type_keys("jl")
+  wait_marks(3)
+  local frame = drawings()
+  child.type_keys(" ai")
+  wait_ai_popup()
+  eq(drawings(), frame)
+  local payload =
+    child.lua_get("require('iara.extras.ai').current().conversation.payload")
+  eq(payload:find("sample 100%.PDF · page 1", 1, true) ~= nil, true)
+  eq(payload:find("First line\nSe", 1, true) ~= nil, true)
+  eq(
+    child.lua_get("#require('iara.extras.ai').current().conversation.turns"),
+    0
+  )
+  eq(child.fn.getreg('"'), "previous text")
+end
+
+local function mock_clipboard()
+  child.lua([[
+    vim.o.mouse = "a"
+    vim.o.mousemodel = "popup_setpos"
+    vim.g.clipboard = { name = "test", copy = { ["+"] = function(lines)
+      _G.copied = table.concat(lines, "\n")
+    end, ["*"] = function() end }, paste = { ["+"] = function()
+      return { { _G.copied or "" }, "v" }
+    end, ["*"] = function() return { { "" }, "v" } end }, cache_enabled = 0 }
+  ]])
+end
+
+graphical["PDF right click offers Copy and Ask AI"] = function()
+  mock_clipboard()
+  child.lua([[require("iara.extras.ai").setup({ extras = { ai = true } })]])
+  selection_controls()
+  child.type_keys("v")
+  wait_marks(2)
+  child.type_keys("jl")
+  wait_marks(3)
+  child.api.nvim_input_mouse("right", "press", "", 0, 2, 6)
+  eq(
+    vim.wait(3000, function()
+      return table.concat(lines(), "\n"):find("Copy text", 1, true) ~= nil
+    end, 20),
+    true
+  )
+  eq(lines(), { " 1  Copy text", " 2  Ask AI about selection" })
+  local win = child.api.nvim_get_current_win()
+  local config = child.api.nvim_win_get_config(win)
+  child.api.nvim_input_mouse(
+    "left",
+    "press",
+    "",
+    0,
+    config.row + 1,
+    config.col + 3
+  )
+  eq(
+    vim.wait(3000, function()
+      return child.lua_get("_G.copied") == "First line\nSe"
+    end, 20),
+    true
+  )
+  wait_marks(0)
 end
 
 graphical["monochrome toggles in one PDF split at a time"] = function()
@@ -904,6 +987,36 @@ graphical["monochrome toggles in one PDF split at a time"] = function()
   child.cmd("wincmd p")
   child.type_keys("<C-r>")
   eq(child.lua_get("pdf_control().monochrome()"), vim.NIL)
+end
+
+T["Sixel recolors follow the editor and terminal"] = function()
+  child.lua([[
+    local api = vim.api
+    api.nvim_set_hl(0, "Normal", {})
+    _G.osc = nil
+    api.nvim_ui_send = function(bytes) _G.osc = bytes end
+    local mono = require("iara.features.pdf.monochrome")
+    _G.sample = { raster = { palette = "#0;2;0;0;0#1;2;100;100;100" } }
+    _G.palette = function() return mono.frame(_G.sample).raster.palette end
+    _G.report_colors = function(fg, bg)
+      for code, color in pairs({ [10] = fg, [11] = bg }) do
+        local sequence = ("\27]%d;rgb:%s\27\\"):format(code, color)
+        api.nvim_exec_autocmds("TermResponse", {
+          data = { sequence = sequence },
+        })
+      end
+    end
+    mono.query_terminal()
+    _G.report_colors("dddd/bbbb/9999", "1717/1717/1717")
+  ]])
+  eq(child.lua_get("_G.osc"), "\27]11;?\27\\\27]10;?\27\\")
+  eq(child.lua_get("_G.palette()"), "#0;2;87;73;60#1;2;9;9;9")
+  child.lua([[_G.report_colors("11/22/33", "ee/ee/ee")]])
+  eq(child.lua_get("_G.palette()"), "#0;2;7;13;20#1;2;93;93;93")
+  child.lua(
+    [[vim.api.nvim_set_hl(0, "Normal", { fg = "#ffffff", bg = "#000000" })]]
+  )
+  eq(child.lua_get("_G.palette()"), "#0;2;100;100;100#1;2;0;0;0")
 end
 
 local function drag_in_pdf()
@@ -1131,6 +1244,62 @@ T["Sixel repairs preview damage outside its window redraw"] = function()
     _G.provider.on_end()
   ]])
   eq(child.lua_get("_G.frames"), 3)
+end
+
+local function mock_sixel_menu()
+  child.lua([[
+    local api = vim.api
+    local raster = { width = 40, height = 18,
+      palette = "#0;2;100;100;100", bands = { "#0~", "#0~", "#0~" } }
+    package.loaded["iara.features.pdf.sixel_cache"] = {
+      want = function() end, drop = function() end,
+      hold = function() end, release = function() end,
+      prepare = function() return { height = 18, raster = raster } end,
+    }
+    package.loaded["image/utils/term"] = {
+      get_size = function() return { cell_width = 10, cell_height = 18 } end,
+    }
+    api.nvim_set_hl(0, "Normal", { fg = "#ffeecc", bg = "#171717" })
+    api.nvim_ui_send = function(bytes)
+      _G.frames = (_G.frames or 0) + 1
+      _G.last_frame = bytes
+    end
+    api.nvim_set_decoration_provider = function(_, provider)
+      _G.provider = provider
+    end
+    _G.sixel = require("iara.features.pdf.sixel")
+    _G.sixel.picture("page", api.nvim_get_current_win(), 1, {
+      x = 1, y = 0, width = 4, height = 1,
+      monochrome = function() return _G.mono end,
+    })
+    _G.show_menu = function()
+      local buf = api.nvim_create_buf(false, true)
+      _G.menu = api.nvim_open_win(buf, false, { relative = "editor",
+        row = 0, col = 1, width = 8, height = 1, focusable = false,
+        noautocmd = true, style = "minimal" })
+      _G.provider.on_win(nil, _G.menu)
+      _G.provider.on_end()
+    end
+    _G.hide_menu = function()
+      api.nvim_win_close(_G.menu, true)
+      _G.provider.on_end()
+    end
+  ]])
+end
+
+T["Sixel restores the PDF after a non-focusable menu closes"] = function()
+  mock_sixel_menu()
+  wait_frames(1)
+  for _, mono in ipairs({ false, true }) do
+    child.lua("_G.mono = ...; _G.sixel.refresh()", { mono })
+    local frames = child.lua_get("_G.frames")
+    local palette = mono and "#0;2;9;9;9" or "#0;2;100;100;100"
+    child.lua("_G.show_menu()")
+    eq(child.lua_get("_G.frames"), frames)
+    child.lua("_G.hide_menu()")
+    wait_frames(frames + 1)
+    eq(child.lua_get("_G.last_frame"):find(palette, 1, true) ~= nil, true)
+  end
 end
 
 T["Sixel keeps the frame while the next page is pending"] = function()

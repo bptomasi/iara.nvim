@@ -27,6 +27,7 @@ local drag
 local follow_selection
 local update_native_selection
 local map_selection_keys
+local show_selection_menu
 
 local function unwatch_pointer(buf)
   pointer_views[buf] = nil
@@ -119,8 +120,7 @@ local function get_pane(view, win)
   return pane
 end
 
-local function use_text(view, reason)
-  clear_selections(view)
+local function unmap_selection_keys(view)
   if view.selection_keys then
     local keys = { "v", "y", "<Esc>", "<C-r>", "h", "l", "<Left>", "<Right>" }
     for _, lhs in ipairs(keys) do
@@ -128,6 +128,15 @@ local function use_text(view, reason)
     end
     view.selection_keys = nil
   end
+  if view.ask_key then
+    vim.keymap.del("n", "<leader>ai", { buffer = view.buf })
+    view.ask_key = nil
+  end
+end
+
+local function use_text(view, reason)
+  clear_selections(view)
+  unmap_selection_keys(view)
   clear_pictures(view)
   detail.close(view.detail, view.panes)
   local display = vim.fn.win_findbuf(view.buf)[1]
@@ -946,6 +955,14 @@ local function uncovered_windows(windows, overlays)
   end, windows)
 end
 
+local function hides_document(view, win, config)
+  if not config.focusable or config.hide or win == view.selection_menu then
+    return false
+  end
+  -- Sixel tracks covered cells itself and keeps the rest of the frame.
+  return not (view.virtual and view.ask_windows and view.ask_windows[win])
+end
+
 local function visible_windows(view)
   local windows, overlays = {}, {}
   local preferred = scroll_delay(view) > 0 and view.scroll_win
@@ -953,7 +970,7 @@ local function visible_windows(view)
   for _, win in ipairs(api.nvim_tabpage_list_wins(0)) do
     local config = api.nvim_win_get_config(win)
     if config.relative ~= "" then
-      if config.focusable and not config.hide then
+      if hides_document(view, win, config) then
         overlays[#overlays + 1] = geometry.window_rect(win, config)
       end
     elseif api.nvim_win_get_buf(win) == view.buf then
@@ -1182,7 +1199,7 @@ local function selection_cursor(view, win, selection)
   local line = selection.pages[cursor.page][cursor.line]
   local row = slot.row + math.floor(line.top * slot.height)
   local bottom = slot.row + math.ceil(line.bottom * slot.height)
-  return row, bottom, line.x[cursor.column] * slot.width, slot
+  return row, bottom, selection:caret() * slot.width, slot
 end
 
 follow_selection = function(view, win, selection)
@@ -1379,7 +1396,7 @@ local function handle_pointer(key, events, buttons)
     return continue_drag(key == buttons.release)
   end
   local event = events[key]
-  if not event and key ~= buttons.press then
+  if not event and key ~= buttons.press and key ~= buttons.context then
     return
   end
   local mouse = vim.fn.getmousepos()
@@ -1390,6 +1407,12 @@ local function handle_pointer(key, events, buttons)
   end
   if hovered and key == buttons.press then
     return press_bar(mouse, hovered) or press_text(mouse, hovered)
+  end
+  if hovered and key == buttons.context then
+    vim.schedule(function()
+      show_selection_menu(hovered, win, mouse)
+    end)
+    return ""
   end
 end
 
@@ -1406,10 +1429,12 @@ local function watch_pointer(view)
     [vim.keycode("<S-ScrollWheelUp>")] = { "hor", -1 },
     [vim.keycode("<S-ScrollWheelDown>")] = { "hor", 1 },
   }
-  local press = vim.keycode("<LeftMouse>")
-  local move = vim.keycode("<LeftDrag>")
-  local release = vim.keycode("<LeftRelease>")
-  local buttons = { press = press, move = move, release = release }
+  local buttons = {
+    press = vim.keycode("<LeftMouse>"),
+    move = vim.keycode("<LeftDrag>"),
+    release = vim.keycode("<LeftRelease>"),
+    context = vim.keycode("<RightMouse>"),
+  }
   pointer_listener = vim.on_key(function(key)
     return handle_pointer(key, events, buttons)
   end)
@@ -1780,11 +1805,10 @@ local function select_visible(view)
   )
 end
 
-local function yank_selection(view, win, selection)
+local function yank_selection(view, win, selection, register)
   if not selection then
     return
   end
-  local register = vim.v.register
   local option = vim.opt.clipboard:get()
   if register == '"' and vim.tbl_contains(option, "unnamedplus") then
     register = "+"
@@ -1794,9 +1818,73 @@ local function yank_selection(view, win, selection)
   if (register == "+" or register == "*") and vim.fn.has("clipboard") == 0 then
     register = '"'
   end
-  selection:yank(register, function()
-    end_selection(view, win)
-    enqueue(view)
+  selection:read(function(text)
+    if text then
+      vim.fn.setreg(register, text, "v")
+      end_selection(view, win)
+      enqueue(view)
+    end
+  end)
+end
+
+local function ai_selection(for_mapping)
+  local ai = package.loaded["iara.extras.ai"]
+  return ai and ai.pdf_enabled(for_mapping) and ai or nil
+end
+
+local function ask_selection(view, win, selection)
+  local ai = ai_selection()
+  if not ai or not selection or not selection.cursor then
+    return vim.notify("Select PDF text first.", vim.log.levels.INFO)
+  end
+  selection:read(function(text, first, last, err)
+    if
+      api.nvim_get_current_win() ~= win
+      or api.nvim_get_current_buf() ~= view.buf
+    then
+      return
+    end
+    if err then
+      return vim.notify(err, vim.log.levels.WARN)
+    end
+    if text and text:find("%S") then
+      local popup =
+        ai.ask_pdf(view.buf, vim.fs.basename(view.path), text, first, last)
+      if popup then
+        view.ask_windows = { [popup.win] = true, [popup.input_win] = true }
+      end
+    end
+  end, ai.PDF_SELECTION_LIMIT)
+end
+
+show_selection_menu = function(view, win, mouse)
+  local selection = view.selections[win]
+  if
+    not selection
+    or not selection.cursor
+    or not api.nvim_win_is_valid(win)
+    or api.nvim_win_get_buf(win) ~= view.buf
+  then
+    return
+  end
+  api.nvim_set_current_win(win)
+  local items = { "Copy text" }
+  if ai_selection() then
+    items[#items + 1] = "Ask AI about selection"
+  end
+  view.selection_menu = require("iara.core.select").select(items, {
+    prompt = "PDF selection",
+    anchor = mouse,
+  }, function(_, choice)
+    view.selection_menu = nil
+    if view.selections[win] ~= selection then
+      return
+    end
+    if choice == 1 then
+      yank_selection(view, win, selection, "+")
+    elseif choice == 2 then
+      ask_selection(view, win, selection)
+    end
   end)
 end
 
@@ -1822,12 +1910,21 @@ map_selection_keys = function(view)
     vim.cmd.nohlsearch()
   end, "Clear PDF text selection")
   map("y", function(win, selection)
-    yank_selection(view, win, selection)
+    yank_selection(view, win, selection, vim.v.register)
   end, "Yank PDF text")
   map("<C-r>", function(win)
     view.monochrome[win] = not view.monochrome[win] or nil
+    if view.monochrome[win] then
+      require("iara.features.pdf.monochrome").query_terminal()
+    end
     enqueue(view)
-  end, "Toggle monochrome PDF")
+  end, "Toggle PDF terminal colors")
+  if ai_selection(true) then
+    view.ask_key = true
+    map("<leader>ai", function(win, selection)
+      ask_selection(view, win, selection)
+    end, "Ask AI about selected PDF text")
+  end
 end
 
 local function window_options(win)
@@ -1912,6 +2009,9 @@ local function watch_buffer(view)
 end
 
 local function close_pane(view, win)
+  if view.ask_windows then
+    view.ask_windows[win] = nil
+  end
   end_selection(view, win)
   view.monochrome[win] = nil
   local pane = view.panes[win]
@@ -1922,10 +2022,32 @@ local function close_pane(view, win)
   view.tops[win], view.presented[win], view.panes[win] = nil, nil, nil
 end
 
+local function watch_reading_colors(view)
+  api.nvim_create_autocmd("User", {
+    group = view.group,
+    pattern = "IaraPdfColorsChanged",
+    callback = function()
+      if next(view.monochrome) then
+        enqueue(view)
+      end
+    end,
+  })
+  api.nvim_create_autocmd("ColorScheme", {
+    group = view.group,
+    callback = function()
+      if next(view.monochrome) then
+        require("iara.features.pdf.monochrome").query_terminal()
+        enqueue(view)
+      end
+    end,
+  })
+end
+
 local function watch(view)
   view.group = api.nvim_create_augroup("IaraPDF" .. view.buf, { clear = true })
   watch_buffer(view)
   watch_page_address(view)
+  watch_reading_colors(view)
   api.nvim_create_autocmd({
     "WinResized",
     "WinScrolled",

@@ -22,7 +22,7 @@
 --- See contracts.md, section `iara.extras.ai`.
 local backend = require("iara.extras.ai.backend")
 
-local M = {}
+local M = { PDF_SELECTION_LIMIT = 64 * 1024 }
 
 local DEFAULT_TIMEOUT_MS = 180000
 
@@ -32,6 +32,7 @@ local FIELDS = { backend = true, argv = true, timeout_ms = true }
 local options = { timeout_ms = DEFAULT_TIMEOUT_MS }
 
 local configured = false
+local map_pdf_selection = false
 
 ---@type IaraAiPopup|nil
 local current = nil
@@ -149,12 +150,12 @@ local function project_dir(bufnr)
   return vim.uv.cwd()
 end
 
-local function open_popup(context, snapshot, payload, requested)
+local function open_popup(context, excerpt, payload, requested)
   local name, command, unavailable = choose_backend(requested)
   local popup = require("iara.extras.ai.popup")
   local conversation = require("iara.extras.ai.conversation").new({
     payload = payload,
-    cwd = project_dir(snapshot.bufnr),
+    cwd = project_dir(excerpt.bufnr),
     backend = name,
     command = command,
     timeout_ms = options.timeout_ms,
@@ -163,13 +164,15 @@ local function open_popup(context, snapshot, payload, requested)
   opened = popup.open({
     conversation = conversation,
     title = backend.BACKENDS[name].title,
-    location = location(snapshot),
+    location = excerpt.location,
     -- A linewise excerpt ends with a line break; show no empty line.
-    excerpt = vim.split(snapshot.text:gsub("\n$", ""), "\n", { plain = true }),
-    filetype = snapshot.filetype,
+    excerpt = vim.split(excerpt.text:gsub("\n$", ""), "\n", { plain = true }),
+    filetype = excerpt.filetype,
     unavailable = unavailable,
     on_close = function()
-      context.release(snapshot.id)
+      if excerpt.id then
+        context.release(excerpt.id)
+      end
       if current == opened then
         current = nil
       end
@@ -216,6 +219,7 @@ local function ask(opts, requested)
     return nil, snapshot
   end
   M.close()
+  snapshot.location = location(snapshot)
   local popup = open_popup(context, snapshot, payload, requested)
   if opts.question and opts.question ~= "" then
     vim.api.nvim_buf_set_lines(popup.input_buf, 0, -1, false, {
@@ -234,6 +238,32 @@ end
 ---@return IaraError|nil err
 function M.ask(opts)
   return ask(opts)
+end
+
+---Open the question popup with text from the PDF viewer.
+function M.ask_pdf(bufnr, filename, text, first, last)
+  if not configured then
+    return
+  end
+  local pages = first == last and ("page %d"):format(first)
+    or ("pages %d–%d"):format(first, last)
+  local label = vim.fn.strtrans(("%s · %s"):format(filename, pages))
+  local context = require("iara.extras.agents.context")
+  local payload, err = context.format_pdf(label, text)
+  if not payload then
+    return notify(err.message, vim.log.levels.WARN)
+  end
+  M.close()
+  return open_popup(context, {
+    bufnr = bufnr,
+    location = label,
+    text = text,
+    filetype = "text",
+  }, payload)
+end
+
+function M.pdf_enabled(for_mapping)
+  return configured and (not for_mapping or map_pdf_selection)
 end
 
 ---The open popup, or nil.
@@ -306,7 +336,9 @@ function M.setup(config)
   configured = true
   read_options(settings)
   create_command()
-  create_mappings(type(config.keymaps) == "table" and config.keymaps or {})
+  local keymaps = type(config.keymaps) == "table" and config.keymaps or {}
+  map_pdf_selection = keymaps["n <leader>ai"] == nil
+  create_mappings(keymaps)
 end
 
 return M

@@ -59,13 +59,13 @@ function M.lines(items, format_item)
 end
 
 ---Float size for `lines` and a title: even inside width (UX4 rule)
----between MIN_WIDTH and MAX_WIDTH, height capped by the editor.
-local function size(lines, title)
+---with height capped by the editor.
+local function size(lines, title, min_width)
   local width = vim.api.nvim_strwidth(title) + 8
   for _, line in ipairs(lines) do
     width = math.max(width, vim.api.nvim_strwidth(line) + 3)
   end
-  width = math.min(math.max(width, M.MIN_WIDTH), M.MAX_WIDTH)
+  width = math.min(math.max(width, min_width), M.MAX_WIDTH)
   width = math.min(width - width % 2, vim.o.columns - 4)
   return width, math.max(math.min(#lines, vim.o.lines - 6), 1)
 end
@@ -98,24 +98,34 @@ local function select_zindex()
   return layer
 end
 
-local function open_window(buf, lines, title)
+local function window_origin(width, height, anchor)
+  if anchor then
+    return math.min(anchor.screenrow - 1, vim.o.lines - height - 3),
+      math.min(anchor.screencol - 1, vim.o.columns - width - 2)
+  end
+  return math.floor((vim.o.lines - height) / 2) - 1,
+    math.floor((vim.o.columns - width) / 2)
+end
+
+local function open_window(buf, lines, title, anchor)
   local float = require("iara.core.float")
   local layout = require("iara.features.picker.layout")
   local modal = require("iara.features.picker.modal")
-  local width, height = size(lines, title)
+  local width, height = size(lines, title, anchor and 20 or M.MIN_WIDTH)
+  local row, col = window_origin(width, height, anchor)
   local win = vim.api.nvim_open_win(buf, true, {
     relative = "editor",
     zindex = select_zindex(),
     width = width,
     height = height,
-    row = math.floor((vim.o.lines - height) / 2) - 1,
-    col = math.floor((vim.o.columns - width) / 2),
+    row = math.max(0, row),
+    col = math.max(0, col),
     style = "minimal",
     border = float.border(require("iara.core.ui").CHARS, true),
     title = float.title(title, true),
     title_pos = "left",
-    footer = modal.footer(FOOTER, width),
-    footer_pos = "center",
+    footer = not anchor and modal.footer(FOOTER, width) or nil,
+    footer_pos = not anchor and "center" or nil,
   })
   vim.wo[win].cursorline = true
   vim.wo[win].statuscolumn = layout.BAR
@@ -130,6 +140,22 @@ end
 ---@field win integer
 ---@field buf integer
 ---@field done boolean
+---@field restore_cursor (fun())?
+
+local function hide_menu_cursor(state)
+  local group = "IaraSelectHiddenCursor"
+  vim.api.nvim_set_hl(0, group, { reverse = true, blend = 100 })
+  local original = vim.o.guicursor
+  local hidden = "n:" .. group .. "/" .. group
+  local style = original == "" and hidden or original .. "," .. hidden
+  -- The terminal cursor is global. Keep the hidden style tied to the menu.
+  vim.o.guicursor = style
+  state.restore_cursor = function()
+    if vim.o.guicursor == style then
+      vim.o.guicursor = original
+    end
+  end
+end
 
 ---Close the float and report `index` (nil cancels). Runs once.
 ---@param state IaraSelectState
@@ -139,6 +165,9 @@ local function finish(state, index)
     return
   end
   state.done = true
+  if state.restore_cursor then
+    state.restore_cursor()
+  end
   pcall(vim.api.nvim_win_close, state.win, true)
   pcall(vim.api.nvim_buf_delete, state.buf, { force = true })
   local item = index and state.items[index]
@@ -153,13 +182,31 @@ local function move(state, delta)
   vim.api.nvim_win_set_cursor(state.win, { row, 0 })
 end
 
+local function mouse_choice(state)
+  local mouse = vim.fn.getmousepos()
+  local row, col = unpack(vim.fn.win_screenpos(state.win))
+  local y, x = mouse.screenrow - row, mouse.screencol - col
+  local info = vim.fn.getwininfo(state.win)[1]
+  if y >= 1 and y <= info.height and x >= 1 and x <= info.width then
+    return info.topline + y - 1
+  end
+end
+
 ---Buffer-local keys of the float.
-local function map_keys(state)
+local function map_keys(state, anchor)
   local function map(lhs, fn)
     vim.keymap.set("n", lhs, fn, { buffer = state.buf, nowait = true })
   end
   local function choose_cursor()
     finish(state, vim.api.nvim_win_get_cursor(state.win)[1])
+  end
+  if anchor then
+    map("<LeftMouse>", function()
+      finish(state, mouse_choice(state))
+    end)
+    map("<RightMouse>", function()
+      finish(state, nil)
+    end)
   end
   for _, lhs in ipairs({ "<CR>", "o", "l" }) do
     map(lhs, choose_cursor)
@@ -190,11 +237,14 @@ local function open_float(items, opts, on_choice)
   vim.bo[buf].bufhidden = "wipe"
   decorate(buf, lines)
   local state = { items = items, on_choice = on_choice, buf = buf }
-  state.win = open_window(buf, lines, M.title(opts.prompt))
+  state.win = open_window(buf, lines, M.title(opts.prompt), opts.anchor)
   if vim.fn.mode():sub(1, 1) == "i" then
     vim.cmd.stopinsert()
   end
-  map_keys(state)
+  if opts.anchor then
+    hide_menu_cursor(state)
+  end
+  map_keys(state, opts.anchor)
   vim.api.nvim_create_autocmd("WinLeave", {
     buffer = buf,
     once = true,
@@ -257,7 +307,7 @@ end
 ---window, the Snacks picker for long lists, or nil for an empty list
 ---(which is cancelled at once).
 ---@param items any[]
----@param opts table|nil `prompt`, `format_item`, `kind`.
+---@param opts table|nil `prompt`, `format_item`, `kind`, `anchor` (mouse pos).
 ---@param on_choice fun(item: any, index: integer|nil)
 ---@return integer|table|nil
 function M.select(items, opts, on_choice)
@@ -268,7 +318,7 @@ function M.select(items, opts, on_choice)
     return nil
   end
   M.define_highlights()
-  if #items > M.FILTER_ABOVE then
+  if #items > M.FILTER_ABOVE and not opts.anchor then
     local picker = open_snacks(items, opts, on_choice)
     if picker then
       return picker

@@ -88,6 +88,12 @@ function M.ordered(anchor, cursor)
   return anchor, cursor
 end
 
+---The caret is on the outside edge of the active selected character.
+function M.caret(line, anchor, cursor)
+  local column = cursor.column + (after(anchor, cursor) and 0 or 1)
+  return line.x[column]
+end
+
 ---Call `use` with the inclusive character range of each selected line.
 function M.each_line(lines, page, first, last, use)
   if page < first.page or page > last.page then

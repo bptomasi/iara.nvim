@@ -118,6 +118,22 @@ T["a digit chooses its item at once"] = function()
   eq(calls(), { { item = "cherry", index = 3 } })
 end
 
+T["mouse menus hide the cursor only while they hold focus"] = function()
+  local original = "n:block,i:ver20"
+  child.o.guicursor = original
+  for _, key in ipairs({ "<Esc>", "<CR>" }) do
+    open(FRUITS, { anchor = { screenrow = 3, screencol = 10 } })
+    eq(child.o.guicursor:find("n:IaraSelectHiddenCursor", 1, true) ~= nil, true)
+    local group = child.api.nvim_get_hl(0, { name = "IaraSelectHiddenCursor" })
+    eq(group.blend, 100)
+    child.type_keys(key)
+    eq(child.o.guicursor, original)
+  end
+  open(FRUITS, { anchor = { screenrow = 3, screencol = 10 } })
+  child.cmd("wincmd p")
+  eq(child.o.guicursor, original)
+end
+
 T["q, Esc, and leaving the window cancel with nil once"] = function()
   for _, key in ipairs({ "q", "<Esc>" }) do
     child.lua("_G.calls = {}")

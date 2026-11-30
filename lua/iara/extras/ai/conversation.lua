@@ -20,9 +20,9 @@ M.LIMITS = {
 }
 
 local INSTRUCTIONS = table.concat({
-  "You are answering a question from a Neovim user about an excerpt of",
-  "their code. Answer in concise Markdown. Do not modify files and do",
-  "not run commands; the answer is shown in a small popup.",
+  "You are answering a question from a Neovim user about the excerpt",
+  "below. Answer in concise Markdown. Do not modify files or run",
+  "commands; the answer is shown in a small popup.",
 }, "\n")
 
 ---@class IaraAiTurn

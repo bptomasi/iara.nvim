@@ -574,6 +574,9 @@ local function scan(text)
 end
 
 local function content_line(snapshot)
+  if snapshot.mode == "pdf" then
+    return "Content: text extracted from the selected PDF pages."
+  end
   if snapshot.mode == "reference" then
     if snapshot.unsaved then
       return "Content: not included; the agent reads the file on disk,"
@@ -614,7 +617,9 @@ local function header(snapshot, controls)
   if snapshot.path then
     table.insert(lines, "Path: " .. snapshot.path)
   end
-  table.insert(lines, "Project: " .. snapshot.worktree_id)
+  if snapshot.worktree_id then
+    table.insert(lines, "Project: " .. snapshot.worktree_id)
+  end
   table.insert(lines, content_line(snapshot))
   if snapshot.range then
     table.insert(lines, selection_line(snapshot))
@@ -692,6 +697,16 @@ function M.format(snapshot)
     table.insert(parts, 2, fenced(snapshot, fence))
   end
   return table.concat(parts, "\n\n")
+end
+
+---Format text extracted by the PDF viewer using the same escaping and cap.
+function M.format_pdf(location, text)
+  return M.format({
+    mode = "pdf",
+    buffer_label = location,
+    filetype = "",
+    text = text,
+  })
 end
 
 -- Preview and copy --------------------------------------------------------

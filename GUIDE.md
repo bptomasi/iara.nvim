@@ -667,8 +667,14 @@ clipboard setting and `Esc` clears it. The cursor and highlight follow
 the document as you scroll and zoom. Pages without a text layer need
 OCR before their text can be selected.
 
-Press `Ctrl-r` to toggle a dark, monochrome page in the current split.
-Press it again to restore the original colors.
+Right-click the PDF selection to copy it or ask AI about it.
+`Space ai` opens the same question popup used for selections in code.
+Submitting a question sends the excerpt and its page numbers to the
+configured AI backend.
+
+Press `Ctrl-r` to recolor the page in the current split using the
+editor's terminal background and text colors. Press it again to restore
+the original colors.
 
 The file picker previews the first page. Graphical viewing uses Poppler
 (`pdfinfo` and `pdftoppm`), ImageMagick, and a compatible terminal. Foot

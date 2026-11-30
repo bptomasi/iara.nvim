@@ -14,6 +14,7 @@ local windows = {}
 local damage = {}
 local previews = 0
 local check_overlays = false
+local overlays = {}
 local preview_redrawn = false
 local preview_repair
 local repair_started
@@ -431,6 +432,34 @@ local function stale_region(before, same, preview)
   end
 end
 
+local function survey_overlays()
+  if not check_overlays then
+    return
+  end
+  check_overlays = false
+  overlays = {}
+  for _, win in ipairs(api.nvim_tabpage_list_wins(0)) do
+    local config = api.nvim_win_get_config(win)
+    if config.relative ~= "" and not config.hide then
+      overlays[#overlays + 1] = geometry.window_rect(win, config)
+    end
+  end
+end
+
+local function obscured(region)
+  local viewport = {
+    row = region.row,
+    col = region.col,
+    rows = region.height,
+    cols = region.width,
+  }
+  for _, overlay in ipairs(overlays) do
+    if geometry.overlaps(viewport, overlay) then
+      return true
+    end
+  end
+end
+
 local function update_region(out, win, region, before, repair)
   keep_previous_frame(region, before)
   local same = same_slices(before, region)
@@ -464,7 +493,17 @@ end
 local function collect_updates(regions, old, damaged)
   local out, flush = {}, false
   for win, region in pairs(regions) do
-    flush = update_region(out, win, region, old[win], damaged[win]) or flush
+    local before = old[win]
+    if not region.preview and #overlays > 0 and obscured(region) then
+      -- Float redraws can erase Sixel cells without redrawing the PDF window.
+      -- Keep the old frame until painting cannot cover the float itself.
+      region = before or region
+      region.covered = true
+      regions[win] = region
+    else
+      local repair = damaged[win] or (before and before.covered)
+      flush = update_region(out, win, region, before, repair) or flush
+    end
   end
   return out, flush
 end
@@ -474,14 +513,14 @@ local function sync_start_cover(regions)
   if not motion then
     return
   end
-  local overlays
+  local cover
   for _, region in pairs(regions) do
     if region.preview then
-      overlays = overlays or {}
-      vim.list_extend(overlays, region.slices)
+      cover = cover or {}
+      vim.list_extend(cover, region.slices)
     end
   end
-  motion.set_cover(overlays)
+  motion.set_cover(cover)
 end
 
 local function clear_grid()
@@ -499,6 +538,7 @@ local function clear_grid()
 end
 
 local function paint(damaged)
+  survey_overlays()
   local regions = collect()
   sync_start_cover(regions)
   -- The old image cells may now contain editor text or window chrome.
@@ -570,8 +610,10 @@ local function finish_redraw()
   if flushing then
     return
   end
+  -- A float can disappear without firing a window autocmd or visiting
+  -- the window underneath it in the decoration provider.
+  check_overlays = check_overlays or #overlays > 0
   if next(damage) or check_overlays then
-    check_overlays = false
     M.refresh()
   end
   if preview_redrawn then
@@ -599,17 +641,18 @@ local function watch_redraws()
         damage[win] = true
         preview_redrawn = preview_redrawn
           or (previous[win] and previous[win].preview)
-      elseif previews > 0 and api.nvim_win_get_config(win).relative ~= "" then
+      elseif api.nvim_win_get_config(win).relative ~= "" then
         check_overlays = true
       end
       return false
     end,
     on_end = finish_redraw,
   })
-  api.nvim_create_autocmd({ "WinClosed", "WinResized", "TabEnter" }, {
+  api.nvim_create_autocmd({ "WinNew", "WinClosed", "WinResized", "TabEnter" }, {
     group = api.nvim_create_augroup("IaraPdfSixel", { clear = true }),
     callback = function()
-      if previews > 0 then
+      if next(windows) or next(previous) then
+        check_overlays = true
         M.refresh()
       end
     end,

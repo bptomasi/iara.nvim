@@ -72,7 +72,7 @@ function Selection:place(page, line, column, follow)
 end
 
 function Selection:point(page, x, y, unavailable, follow)
-  if self.yanking then
+  if self.reading then
     return
   end
   self:load(page, function(lines)
@@ -108,7 +108,7 @@ end
 
 function Selection:vertical(direction)
   local cursor = self.cursor
-  if not cursor or self.job or self.yanking then
+  if not cursor or self.job or self.reading then
     return
   end
   local line = self.pages[cursor.page][cursor.line]
@@ -119,7 +119,7 @@ end
 
 function Selection:horizontal(direction)
   local cursor = self.cursor
-  if not cursor or self.job or self.yanking then
+  if not cursor or self.job or self.reading then
     return
   end
   self.preferred_x = nil
@@ -134,6 +134,12 @@ function Selection:horizontal(direction)
     direction,
     direction < 0 and 1 or 0
   )
+end
+
+function Selection:caret()
+  local cursor = self.cursor
+  local line = self.pages[cursor.page][cursor.line]
+  return text.caret(line, self.anchor, cursor)
 end
 
 function Selection:marks(page)
@@ -159,7 +165,7 @@ function Selection:marks(page)
   end)
   if page == cursor.page then
     local line = lines[cursor.line]
-    local x = line.x[cursor.column]
+    local x = self:caret()
     marks[#marks + 1] = {
       left = x,
       right = x,
@@ -172,31 +178,55 @@ function Selection:marks(page)
   return marks
 end
 
-function Selection:yank(register, done)
-  if not self.cursor or self.job or self.yanking then
+local function read_page(lines, page, first, last)
+  local parts = {}
+  text.each_line(lines, page, first, last, function(line, left, right)
+    parts[#parts + 1] =
+      vim.fn.strcharpart(line.text, left - 1, right - left + 1, true)
+  end)
+  return #parts > 0 and table.concat(parts, "\n") or nil
+end
+
+local function append_page(excerpt, lines, page, first, last)
+  local part = read_page(lines, page, first, last)
+  if part then
+    excerpt.bytes = excerpt.bytes + #part + (#excerpt > 0 and 1 or 0)
+    excerpt[#excerpt + 1] = part
+  end
+end
+
+function Selection:read(use, max_bytes)
+  if not self.cursor or self.job or self.reading then
     return
   end
-  self.yanking = true
+  self.reading = true
   local first, last = text.ordered(self.anchor, self.cursor)
-  local selected = {}
+  local selected = { bytes = 0 }
+  local function finish(result, err)
+    self.reading = nil
+    use(result, first.page, last.page, err)
+  end
   local function page_text(page)
+    if self.closed then
+      return
+    end
     if page > last.page then
-      vim.fn.setreg(register, table.concat(selected, "\n"), "v")
-      return done()
+      return finish(table.concat(selected, "\n"))
     end
     self:load(page, function(lines)
       if not lines then
-        self.yanking = nil
+        self.reading = nil
         return
       end
-      text.each_line(lines, page, first, last, function(line, left, right)
-        selected[#selected + 1] =
-          vim.fn.strcharpart(line.text, left - 1, right - left + 1, true)
-      end)
+      append_page(selected, lines, page, first, last)
+      if max_bytes and selected.bytes > max_bytes then
+        return finish(
+          nil,
+          "PDF selection is too long. Select a shorter excerpt."
+        )
+      end
       vim.schedule(function()
-        if not self.closed then
-          page_text(page + 1)
-        end
+        page_text(page + 1)
       end)
     end)
   end
