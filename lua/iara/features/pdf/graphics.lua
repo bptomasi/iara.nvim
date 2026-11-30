@@ -3,6 +3,7 @@ local M = {}
 local api = vim.api
 local image
 local sixel
+local kitty_selection
 
 local function backend()
   if #api.nvim_list_uis() == 0 or vim.uv.guess_handle(1) ~= "tty" then
@@ -79,6 +80,21 @@ function M.refresh()
   if sixel then
     sixel.refresh()
   end
+end
+
+function M.clear_selection(win)
+  if kitty_selection then
+    kitty_selection.clear(win)
+  end
+end
+
+function M.selection(win, origin, cell, boxes)
+  if backend() ~= "kitty" then
+    return
+  end
+  kitty_selection = kitty_selection
+    or require("iara.features.pdf.kitty_selection")
+  kitty_selection.draw(win, origin, cell, boxes)
 end
 
 function M.invalidate(win)

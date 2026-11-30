@@ -660,6 +660,16 @@ zoom or scroll settles.
 When the page extends past the sides, drag or click its bottom scrollbar,
 use `h` and `l`, or scroll horizontally with the mouse.
 
+Press `v` on a graphical page to start selecting text. Move with `h`
+and `l` along a line or `j` and `k` between lines, or drag over the
+text with the left mouse button. `y` yanks the selection using your
+clipboard setting and `Esc` clears it. The cursor and highlight follow
+the document as you scroll and zoom. Pages without a text layer need
+OCR before their text can be selected.
+
+Press `Ctrl-r` to toggle a dark, monochrome page in the current split.
+Press it again to restore the original colors.
+
 The file picker previews the first page. Graphical viewing uses Poppler
 (`pdfinfo` and `pdftoppm`), ImageMagick, and a compatible terminal. Foot
 encodes visible Sixel bands directly, sharing a page-specific color

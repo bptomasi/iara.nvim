@@ -21,18 +21,36 @@ local tap_pause_ns = 130 * 1e6
 local tap_pause_margin_ns = 45 * 1e6
 local max_tap_pause_ns = 180 * 1e6
 local fast_scroll_rows = 4
-local virtual_views = {}
+local pointer_views = {}
 local pointer_listener
 local drag
+local follow_selection
+local update_native_selection
+local map_selection_keys
 
 local function unwatch_pointer(buf)
-  virtual_views[buf] = nil
+  pointer_views[buf] = nil
   if drag and drag.view.buf == buf then
     drag = nil
   end
-  if pointer_listener and not next(virtual_views) then
+  if pointer_listener and not next(pointer_views) then
     vim.on_key(nil, pointer_listener)
     pointer_listener = nil
+  end
+end
+
+local function end_selection(view, win)
+  local selection = view.selections[win]
+  if selection then
+    selection:close()
+    view.selections[win] = nil
+    graphics.clear_selection(win)
+  end
+end
+
+local function clear_selections(view)
+  for win in pairs(view.selections) do
+    end_selection(view, win)
   end
 end
 
@@ -102,6 +120,14 @@ local function get_pane(view, win)
 end
 
 local function use_text(view, reason)
+  clear_selections(view)
+  if view.selection_keys then
+    local keys = { "v", "y", "<Esc>", "<C-r>", "h", "l", "<Left>", "<Right>" }
+    for _, lhs in ipairs(keys) do
+      vim.keymap.del("n", lhs, { buffer = view.buf })
+    end
+    view.selection_keys = nil
+  end
   clear_pictures(view)
   detail.close(view.detail, view.panes)
   local display = vim.fn.win_findbuf(view.buf)[1]
@@ -174,6 +200,9 @@ local function adjacent_size(view, page)
 end
 
 local function discard(entry)
+  if package.loaded["iara.features.pdf.monochrome"] then
+    require("iara.features.pdf.monochrome").discard(entry)
+  end
   graphics.forget(entry.path)
   vim.uv.fs_unlink(entry.path)
 end
@@ -196,6 +225,9 @@ local function store_page(view, page, size, path, bytes)
     touched = view.tick,
   }
   if previous then
+    if package.loaded["iara.features.pdf.monochrome"] then
+      require("iara.features.pdf.monochrome").discard(previous)
+    end
     graphics.retain(previous.path, path, previous.size)
     vim.uv.fs_unlink(previous.path)
   end
@@ -607,7 +639,19 @@ local function topline(view, win)
   return vim.fn.getwininfo(win)[1].topline
 end
 
-local function page_rect(view, win, slot, x, tile)
+local function use_detail_rect(view, rect, slot, tile)
+  rect.y = rect.y + tile.crop.first
+  rect.height = tile.crop.last - tile.crop.first
+  rect.width, rect.offset = rect.visible_width, nil
+  local cell = { cell_width = view.cell_width, cell_height = view.cell_height }
+  rect.raster_pixels = geometry.crop_pixels(slot, cell, tile.crop)
+  rect.on_error = function()
+    detail.discard(tile)
+    enqueue(view)
+  end
+end
+
+local function page_rect(view, win, page, slot, x, tile)
   local pane = view.panes[win]
   local rect = {
     x = x,
@@ -622,6 +666,15 @@ local function page_rect(view, win, slot, x, tile)
     topline = view.virtual and function()
       return view.presented[win]
     end or nil,
+    selection = function()
+      local selected = view.selections[win]
+      return selected and selected:marks(page)
+    end,
+    selection_slot = slot,
+    selection_crop = tile and tile.crop,
+    monochrome = view.virtual and function()
+      return view.monochrome[win]
+    end or nil,
     on_ready = function()
       enqueue(view)
     end,
@@ -632,16 +685,7 @@ local function page_rect(view, win, slot, x, tile)
     end,
   }
   if tile then
-    rect.y = rect.y + tile.crop.first
-    rect.height = tile.crop.last - tile.crop.first
-    rect.width, rect.offset = rect.visible_width, nil
-    local cell =
-      { cell_width = view.cell_width, cell_height = view.cell_height }
-    rect.raster_pixels = geometry.crop_pixels(slot, cell, tile.crop)
-    rect.on_error = function()
-      detail.discard(tile)
-      enqueue(view)
-    end
+    use_detail_rect(view, rect, slot, tile)
   end
   return rect
 end
@@ -652,6 +696,12 @@ local function draw_page(view, win, page, slot, pictures, tile)
     return
   end
   local path = tile and tile.path or raster.path
+  if view.monochrome[win] and not view.virtual then
+    local mono = require("iara.features.pdf.monochrome").path(raster, function()
+      enqueue(view)
+    end)
+    path = mono or path
+  end
   local x = math.floor((api.nvim_win_get_width(win) - slot.visible_width) / 2)
   local current = pictures[page]
   if
@@ -666,7 +716,7 @@ local function draw_page(view, win, page, slot, pictures, tile)
   if current then
     current.image:clear()
   end
-  local rect = page_rect(view, win, slot, x, tile)
+  local rect = page_rect(view, win, page, slot, x, tile)
   local picture = graphics.picture(path, win, view.buf, rect)
   pictures[page] = {
     x = x,
@@ -679,7 +729,8 @@ local function draw_page(view, win, page, slot, pictures, tile)
 end
 
 local function set_page_counter(view, win, first)
-  local counter = (" %d/%d "):format(first, view.info.count)
+  local mode = view.selections[win] and " SELECT " or ""
+  local counter = ("%s %d/%d "):format(mode, first, view.info.count)
   if vim.w[win].iara_pdf_page ~= counter then
     vim.w[win].iara_pdf_page = counter
     vim.cmd.redrawstatus()
@@ -866,6 +917,9 @@ local function window_pages(view, win, pane, add)
     return first - 1, last + 1
   end
   view.presented[win] = top
+  if view.virtual then
+    pane.presented_pages = pane.pages
+  end
   if view.virtual and win == api.nvim_get_current_win() then
     view.anchor = { pages = pane.pages, top = top }
   end
@@ -983,6 +1037,7 @@ local function page_requests(view, windows)
 end
 
 local function clear_window_pictures(view, win, pictures)
+  graphics.clear_selection(win)
   graphics.clear(pictures)
   view.pictures[win] = nil
   local pane = view.panes[win]
@@ -1010,12 +1065,21 @@ refresh = function(view)
     return
   end
   arrange(view, windows)
+  for win, selection in pairs(view.selections) do
+    if selection.reveal then
+      selection.reveal = nil
+      follow_selection(view, win, selection)
+    end
+  end
   local queue, wanted, visible, neighbor = page_requests(view, windows)
   if not queue then
     return
   end
   view.tick = view.tick + 1
   request_pages(view, queue, wanted, visible, neighbor)
+  if not view.virtual and next(view.selections) then
+    update_native_selection(view, windows)
+  end
   if view.repair then
     view.repair = false
     for _, win in ipairs(windows) do
@@ -1067,6 +1131,175 @@ end
 local function content_origin(win)
   local info = vim.fn.getwininfo(win)[1]
   return vim.fn.screenpos(win, info.topline, 1)
+end
+
+local function native_boxes(view, win, selected, cell)
+  local boxes = {}
+  local top = topline(view, win)
+  local bottom = top + api.nvim_win_get_height(win)
+  local project = require("iara.features.pdf.selection_geometry")
+  for page, picture in pairs(view.pictures[win] or {}) do
+    local slot, marks = picture.slot, selected:marks(page)
+    if marks then
+      local first, last =
+        math.max(slot.row, top), math.min(slot.row + slot.height, bottom)
+      local clip = (first - slot.row) * cell.cell_height
+      local height = math.floor((last - first) * cell.cell_height)
+      local dx, dy =
+        math.floor(picture.x * cell.cell_width),
+        math.floor((first - top) * cell.cell_height)
+      for _, box in
+        ipairs(project.boxes(marks, slot, cell, nil, clip, height, true))
+      do
+        box.left, box.right = box.left + dx, box.right + dx
+        box.top, box.bottom = box.top + dy, box.bottom + dy
+        boxes[#boxes + 1] = box
+      end
+    end
+  end
+  return boxes
+end
+
+update_native_selection = function(view, windows)
+  local cell = { cell_width = view.cell_width, cell_height = view.cell_height }
+  for win, selected in pairs(view.selections) do
+    if vim.tbl_contains(windows, win) then
+      local boxes = native_boxes(view, win, selected, cell)
+      graphics.selection(win, content_origin(win), cell, boxes)
+    else
+      graphics.clear_selection(win)
+    end
+  end
+end
+
+local function selection_cursor(view, win, selection)
+  local cursor = selection.cursor
+  local pane = window_layout(view, win)
+  local slot = pane and pane.pages and cursor and pane.pages[cursor.page]
+  if not slot then
+    return
+  end
+  local line = selection.pages[cursor.page][cursor.line]
+  local row = slot.row + math.floor(line.top * slot.height)
+  local bottom = slot.row + math.ceil(line.bottom * slot.height)
+  return row, bottom, line.x[cursor.column] * slot.width, slot
+end
+
+follow_selection = function(view, win, selection)
+  if
+    not api.nvim_win_is_valid(win) or api.nvim_win_get_buf(win) ~= view.buf
+  then
+    return
+  end
+  local row, bottom, x, slot = selection_cursor(view, win, selection)
+  if not row then
+    return
+  end
+  local top = topline(view, win)
+  local pane = window_layout(view, win)
+  local height = api.nvim_win_get_height(win) - (pane.bar and 1 or 0)
+  local target = row < top and row or math.max(top, bottom - height + 1)
+  if view.virtual then
+    view.tops[win] = target
+    local offset = scrollbar.offset(slot.width, slot.visible_width, pane.pan)
+    if
+      slot.width > slot.visible_width
+      and (x < offset or x >= offset + slot.visible_width)
+    then
+      local overflow = slot.width - slot.visible_width
+      local desired = (x - slot.visible_width / 2) / overflow
+      pane.pan = math.max(0, math.min(1, desired))
+      pane.pan_sample = nil
+    end
+  elseif target ~= top then
+    api.nvim_win_call(win, function()
+      vim.fn.winrestview({ lnum = row, topline = target })
+    end)
+  end
+end
+
+local function begin_selection(view, win, page, x, y, reveal)
+  end_selection(view, win)
+  view.scroll_key = nil
+  local selection
+  selection = require("iara.features.pdf.selection").new(
+    view.path,
+    view.info.count,
+    function(follow)
+      if
+        view.selections[win] ~= selection or not api.nvim_win_is_valid(win)
+      then
+        return
+      end
+      if follow then
+        follow_selection(view, win, selection)
+      end
+      enqueue(view)
+    end
+  )
+  view.selections[win] = selection
+  selection:point(page, x, y, function()
+    if view.selections[win] == selection then
+      end_selection(view, win)
+      enqueue(view)
+    end
+  end, reveal)
+  return selection
+end
+
+local function page_hit(view, win, mouse)
+  local pane = window_layout(view, win)
+  local pages = pane and (view.virtual and pane.presented_pages or pane.pages)
+  if not pages then
+    return
+  end
+  local origin = content_origin(win)
+  local top = view.virtual and view.presented[win] or topline(view, win)
+  if not top then
+    return
+  end
+  local row = top + mouse.screenrow - origin.row
+  local page = layout.page_at(pages, row)
+  local slot = pages[page]
+  local y = (row - slot.row + 0.5) / slot.height
+  local left =
+    math.floor((api.nvim_win_get_width(win) - slot.visible_width) / 2)
+  local col = mouse.screencol - origin.col - left
+  if y < 0 or y >= 1 or col < 0 or col >= slot.visible_width then
+    return
+  end
+  return page, (col + (slot.offset or 0) + 0.5) / slot.width, y
+end
+
+local function press_text(mouse, view)
+  local win = mouse.winid
+  local page, x, y = page_hit(view, win, mouse)
+  if not page then
+    return
+  end
+  drag = { view = view, win = win, text = true }
+  vim.schedule(function()
+    if api.nvim_win_is_valid(win) and api.nvim_win_get_buf(win) == view.buf then
+      api.nvim_set_current_win(win)
+      begin_selection(view, win, page, x, y)
+    end
+  end)
+  return ""
+end
+
+local function drag_text(current, mouse)
+  local view, win = current.view, current.win
+  if mouse.winid == win then
+    local page, x, y = page_hit(view, win, mouse)
+    if page then
+      vim.schedule(function()
+        local selection = view.selections[win]
+        if selection then
+          selection:point(page, x, y)
+        end
+      end)
+    end
+  end
 end
 
 local function drag_bar(mouse, finished)
@@ -1128,14 +1361,22 @@ local function wheel(view, win, axis, direction)
   return ""
 end
 
+local function continue_drag(finished)
+  local mouse = vim.fn.getmousepos()
+  if drag.text then
+    drag_text(drag, mouse)
+  else
+    drag_bar(mouse, finished)
+  end
+  if finished then
+    drag = nil
+  end
+  return ""
+end
+
 local function handle_pointer(key, events, buttons)
   if drag and (key == buttons.move or key == buttons.release) then
-    local finished = key == buttons.release
-    drag_bar(vim.fn.getmousepos(), finished)
-    if finished then
-      drag = nil
-    end
-    return ""
+    return continue_drag(key == buttons.release)
   end
   local event = events[key]
   if not event and key ~= buttons.press then
@@ -1143,17 +1384,17 @@ local function handle_pointer(key, events, buttons)
   end
   local mouse = vim.fn.getmousepos()
   local win = mouse.winid
-  local hovered = win ~= 0 and virtual_views[api.nvim_win_get_buf(win)]
-  if hovered and event then
+  local hovered = win ~= 0 and pointer_views[api.nvim_win_get_buf(win)]
+  if hovered and event and hovered.virtual then
     return wheel(hovered, win, event[1], event[2])
   end
-  if hovered then
-    return press_bar(mouse, hovered)
+  if hovered and key == buttons.press then
+    return press_bar(mouse, hovered) or press_text(mouse, hovered)
   end
 end
 
 local function watch_pointer(view)
-  virtual_views[view.buf] = view
+  pointer_views[view.buf] = view
   if pointer_listener then
     return
   end
@@ -1182,7 +1423,16 @@ local function bind_pan(view)
     ["<Right>"] = 1,
   }) do
     vim.keymap.set("n", lhs, function()
-      pan_by(view, api.nvim_get_current_win(), 3 * direction * vim.v.count1)
+      local win = api.nvim_get_current_win()
+      local selection = view.selections[win]
+      if selection then
+        return selection:horizontal(direction)
+      end
+      if not view.virtual then
+        local key = direction < 0 and "h" or "l"
+        return vim.cmd.normal({ args = { vim.v.count1 .. key }, bang = true })
+      end
+      pan_by(view, win, 3 * direction * vim.v.count1)
     end, { buffer = view.buf, desc = "Pan PDF horizontally" })
   end
 end
@@ -1240,6 +1490,10 @@ local function bind_scroll_key(view, key, direction, fast)
     key,
     function()
       local win = api.nvim_get_current_win()
+      local selection = view.selections[win]
+      if selection and not fast then
+        return selection:vertical(direction)
+      end
       if fast then
         view.scroll_key = nil
       end
@@ -1264,12 +1518,14 @@ local function bind_scroll_keys(view)
 end
 
 local function virtual_keys(view)
-  watch_pointer(view)
-  bind_pan(view)
   local function bind(key, step, by_height)
     vim.keymap.set("n", key, function()
       view.scroll_key = nil
       local win = api.nvim_get_current_win()
+      local selection = view.selections[win]
+      if selection and (key == "<Up>" or key == "<Down>") then
+        return selection:vertical(step)
+      end
       local height = by_height and math.max(1, api.nvim_win_get_height(win) - 2)
         or 1
       local rows = math.max(1, math.floor(height * math.abs(step)))
@@ -1314,6 +1570,15 @@ local function defer_pdf_detail(view)
   end, burst and 140 or 70)
 end
 
+local function reveal_after_zoom(view)
+  local current = api.nvim_get_current_win()
+  for win, selection in pairs(view.selections) do
+    if not view.virtual or win == current then
+      selection.reveal = true
+    end
+  end
+end
+
 local function zoom(view, change)
   if not view.graphical then
     return
@@ -1332,6 +1597,7 @@ local function zoom(view, change)
     if view.virtual then
       defer_pdf_detail(view)
     end
+    reveal_after_zoom(view)
     enqueue(view)
   end
 end
@@ -1351,6 +1617,9 @@ local function start(view, info, err)
     return use_text(view, reason)
   end
   bind_scroll_keys(view)
+  bind_pan(view)
+  watch_pointer(view)
+  map_selection_keys(view)
   if view.virtual then
     view.detail = detail.new(view.path, view.dir, function()
       enqueue(view)
@@ -1489,6 +1758,78 @@ local function map_keys(view)
   end, "Close PDF")
 end
 
+local function select_visible(view)
+  local win = api.nvim_get_current_win()
+  local pane = window_layout(view, win)
+  if not pane or not pane.pages then
+    return vim.cmd.normal({ args = { "v" }, bang = true })
+  end
+  local top = topline(view, win)
+  local page = layout.page_at(pane.pages, top)
+  local slot = pane.pages[page]
+  if top >= slot.row + slot.height and pane.pages[page + 1] then
+    page, slot = page + 1, pane.pages[page + 1]
+  end
+  begin_selection(
+    view,
+    win,
+    page,
+    (slot.offset or 0) / slot.width,
+    math.max(0, top - slot.row) / slot.height,
+    true
+  )
+end
+
+local function yank_selection(view, win, selection)
+  if not selection then
+    return
+  end
+  local register = vim.v.register
+  local option = vim.opt.clipboard:get()
+  if register == '"' and vim.tbl_contains(option, "unnamedplus") then
+    register = "+"
+  elseif register == '"' and vim.tbl_contains(option, "unnamed") then
+    register = "*"
+  end
+  if (register == "+" or register == "*") and vim.fn.has("clipboard") == 0 then
+    register = '"'
+  end
+  selection:yank(register, function()
+    end_selection(view, win)
+    enqueue(view)
+  end)
+end
+
+map_selection_keys = function(view)
+  view.selection_keys = true
+  local function map(lhs, action, desc)
+    vim.keymap.set("n", lhs, function()
+      local win = api.nvim_get_current_win()
+      action(win, view.selections[win])
+    end, { buffer = view.buf, desc = desc })
+  end
+  map("v", function(win, selection)
+    if selection then
+      end_selection(view, win)
+      enqueue(view)
+    else
+      select_visible(view)
+    end
+  end, "Select PDF text")
+  map("<Esc>", function(win)
+    end_selection(view, win)
+    enqueue(view)
+    vim.cmd.nohlsearch()
+  end, "Clear PDF text selection")
+  map("y", function(win, selection)
+    yank_selection(view, win, selection)
+  end, "Yank PDF text")
+  map("<C-r>", function(win)
+    view.monochrome[win] = not view.monochrome[win] or nil
+    enqueue(view)
+  end, "Toggle monochrome PDF")
+end
+
 local function window_options(win)
   local options = vim.wo[win][0]
   options.number = false
@@ -1518,6 +1859,7 @@ local function close(view)
     return
   end
   view.closed = true
+  clear_selections(view)
   detail.close(view.detail, view.panes)
   unwatch_pointer(view.buf)
   if view.job then
@@ -1569,6 +1911,17 @@ local function watch_buffer(view)
   })
 end
 
+local function close_pane(view, win)
+  end_selection(view, win)
+  view.monochrome[win] = nil
+  local pane = view.panes[win]
+  if pane then
+    detail.prune(view.detail, pane)
+  end
+  view.repair = view.repair or view.pictures[win] ~= nil
+  view.tops[win], view.presented[win], view.panes[win] = nil, nil, nil
+end
+
 local function watch(view)
   view.group = api.nvim_create_augroup("IaraPDF" .. view.buf, { clear = true })
   watch_buffer(view)
@@ -1588,13 +1941,7 @@ local function watch(view)
         view.scroll_key = nil
       end
       if args.event == "WinClosed" then
-        local win = tonumber(args.match)
-        local pane = view.panes[win]
-        if pane then
-          detail.prune(view.detail, pane)
-        end
-        view.repair = view.repair or view.pictures[win] ~= nil
-        view.tops[win], view.presented[win], view.panes[win] = nil, nil, nil
+        close_pane(view, tonumber(args.match))
       end
       if view.graphical then
         enqueue(view)
@@ -1621,6 +1968,8 @@ function M.open(bufnr)
     panes = {},
     tops = {},
     presented = {},
+    selections = {},
+    monochrome = {},
     pictures = {},
     rasters = {},
     prefetch_failed = {},

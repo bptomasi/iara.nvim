@@ -142,8 +142,16 @@ local function collect_picture(picture, region, focused)
   cache.want(entry, picture, first, last, focused == picture.win)
   local frame = slice_cells(picture, first, last)
   if frame then
+    if picture.rect.monochrome and picture.rect.monochrome() then
+      frame = require("iara.features.pdf.monochrome").frame(frame)
+    end
     slice.frame = frame
     slice.rows = math.ceil((last - first + 1) * 6 / slice.cell)
+    slice.marks = picture.rect.selection and picture.rect.selection()
+    if slice.marks then
+      slice.mark_rect = picture.rect
+      region.marked = true
+    end
     region.slices[#region.slices + 1] = slice
     region.preview = preview
   elseif entry.failed then
@@ -178,6 +186,40 @@ local function collect()
   return regions
 end
 
+local function mark_boxes(slice)
+  if not slice.marks then
+    return {}
+  end
+  local project = require("iara.features.pdf.selection_geometry")
+  local rect, frame = slice.mark_rect, slice.frame
+  return project.boxes(
+    slice.marks,
+    rect.selection_slot,
+    size(),
+    rect.selection_crop,
+    (frame.first - 1) * 6,
+    #frame.bands * 6
+  )
+end
+
+local function paint_marks(out, slice, boxes)
+  if not slice.marks then
+    return
+  end
+  local tint, caret = require("iara.features.pdf.sixel_selection").pack(
+    slice.frame,
+    boxes or mark_boxes(slice)
+  )
+  if tint then
+    out[#out + 1] = move(slice.row, slice.col)
+    out[#out + 1] = tint
+  end
+  if caret then
+    out[#out + 1] = move(slice.row, slice.col)
+    out[#out + 1] = caret
+  end
+end
+
 local function paint_region(out, region, old, strips)
   if strips then
     out[#out + 1] = strips
@@ -202,6 +244,7 @@ local function paint_region(out, region, old, strips)
     frame.graphic = frame.graphic or data.pack(frame, frame.first, frame.last)
     out[#out + 1] = move(slice.row, slice.col)
     out[#out + 1] = frame.graphic
+    paint_marks(out, slice)
   end
 end
 
@@ -275,7 +318,7 @@ local function needs_clear(regions)
   return false
 end
 
-local function same_slices(before, after)
+local function same_slices(before, after, ignore_marks)
   if not before or #before.slices ~= #after.slices then
     return false
   end
@@ -285,10 +328,62 @@ local function same_slices(before, after)
       old.row ~= current.row
       or old.col ~= current.col
       or old.frame ~= current.frame
+      or (not ignore_marks and old.marks ~= current.marks)
     then
       return false
     end
   end
+  return true
+end
+
+local function restore_rows(out, slice, dirty)
+  local frame = slice.frame
+  local start = (frame.first - 1) * 6
+  local row = 0
+  while row < slice.rows do
+    local first = row
+    while dirty[row] do
+      row = row + 1
+    end
+    if row > first then
+      local offset = math.floor(first * slice.cell)
+      local height = math.min(math.floor(row * slice.cell), #frame.bands * 6)
+        - offset
+      local bytes = data.pack_rows(frame, start + offset, height)
+      if not bytes then
+        return false
+      end
+      out[#out + 1] = move(slice.row + first, slice.col)
+      out[#out + 1] = bytes
+    end
+    row = row + 1
+  end
+  return true
+end
+
+local function repaint_marks(out, before, after)
+  if not same_slices(before, after, true) then
+    return false
+  end
+  local updates = {}
+  for i, slice in ipairs(after.slices) do
+    local old = before.slices[i]
+    if old.source then
+      return false
+    end
+    if old.marks ~= slice.marks then
+      local boxes = mark_boxes(slice)
+      local marks = require("iara.features.pdf.sixel_selection")
+      local dirty = marks.dirty_rows(mark_boxes(old), boxes, slice.cell)
+      if next(dirty) then
+        if not restore_rows(updates, slice, dirty) then
+          return false
+        end
+        paint_marks(updates, slice, boxes)
+      end
+    end
+  end
+  vim.list_extend(out, updates)
   return true
 end
 
@@ -305,6 +400,8 @@ local function scroll_pages(win, before, region)
   if
     not before
     or not region.document
+    or before.marked
+    or region.marked
     or before.document == region.document
     or region.col ~= 1
     or region.width ~= vim.o.columns
@@ -346,12 +443,14 @@ local function update_region(out, win, region, before, repair)
   if repaint then
     -- Erase the damaged preview and repaint it in the same terminal update.
     local strips = not repair and scroll_pages(win, before, region)
-    paint_region(
-      out,
-      region,
-      stale_region(before, same, region.preview),
-      strips
-    )
+    if repair or strips or not repaint_marks(out, before, region) then
+      paint_region(
+        out,
+        region,
+        stale_region(before, same, region.preview),
+        strips
+      )
+    end
   else
     -- Keep the actual pixel offset of the image already on the terminal.
     region.slices = before.slices

@@ -8,6 +8,21 @@ local function executable(path, body)
   assert(vim.uv.fs_chmod(path, 493))
 end
 
+local PDF_TEXT = [[
+test "$6" = "$IARA_TEST_PDF"
+if [ "$5" = -tsv ]; then
+  printf '1\t%s\t0\t0\t0\t0\t0\t0\t100\t100\t-1\t###PAGE###\n' "$2"
+  printf '4\t%s\t0\t0\t0\t0\t15\t12\t50\t6\t-1\t###LINE###\n' "$2"
+  printf '5\t%s\t0\t0\t0\t0\t15\t12\t50\t6\t100\tFirst line\n' "$2"
+  printf '4\t%s\t0\t0\t1\t0\t15\t25\t50\t6\t-1\t###LINE###\n' "$2"
+  printf '5\t%s\t0\t0\t1\t0\t15\t25\t50\t6\t100\tSecond line\n' "$2"
+  exit 0
+fi
+printf '%s\n' "$2" >>"$IARA_TEST_PDF_LOG"
+if [ "$2" = 2 ] && [ "${IARA_TEST_PDF_SLOW:-}" = yes ]; then sleep 5; fi
+printf 'Text of page %s\n\f' "$2"
+]]
+
 local function setup()
   local dir = helpers.temp_dir()
   file = dir .. "/sample 100%.PDF"
@@ -20,15 +35,7 @@ test "$3" = "$IARA_TEST_PDF"
 printf 'Title: Fixture\nPages: %s\n' "${IARA_TEST_PDF_PAGES:-3}"
 ]]
   )
-  executable(
-    dir .. "/pdftotext",
-    [[
-test "$6" = "$IARA_TEST_PDF"
-printf '%s\n' "$2" >>"$IARA_TEST_PDF_LOG"
-if [ "$2" = 2 ] && [ "${IARA_TEST_PDF_SLOW:-}" = yes ]; then sleep 5; fi
-printf 'Text of page %s\n\f' "$2"
-]]
-  )
+  executable(dir .. "/pdftotext", PDF_TEXT)
   child.restart({ "-u", helpers.minimal_init })
   child.lua(
     [[
@@ -196,7 +203,11 @@ local function mock_graphics()
         },
       }
       _G.preview_tops[key] = rect.topline
-      _G.paint_controls[key] = { bar = rect.scrollbar, ready = rect.on_ready }
+      _G.paint_controls[key] = {
+        bar = rect.scrollbar, ready = rect.on_ready,
+        marks = rect.selection, monochrome = rect.monochrome,
+        win = win, slot = rect.selection_slot,
+      }
       return { clear = function()
         _G.drawings[key], _G.preview_tops[key] = nil, nil
         _G.paint_controls[key] = nil
@@ -825,6 +836,127 @@ local function drawing_in(win)
       return drawing.rect
     end
   end
+end
+
+local function selection_controls()
+  child.lua([[
+    require("iara.features.pdf.graphics").virtual_scroll = function()
+      return true
+    end
+    function _G.pdf_control()
+      local win = vim.api.nvim_get_current_win()
+      local first
+      for _, control in pairs(_G.paint_controls) do
+        if control.win == win and
+            (not first or control.slot.row < first.slot.row) then
+          first = control
+        end
+      end
+      return first
+    end
+  ]])
+  open()
+  wait_drawings(function(items)
+    return #items > 0
+  end)
+end
+
+local function wait_marks(count)
+  eq(
+    vim.wait(5000, function()
+      return child.lua_get(
+        "pdf_control() and #(pdf_control().marks() or {}) == " .. count
+      )
+    end, 20),
+    true
+  )
+end
+
+graphical["PDF selection follows lines and survives zoom"] = function()
+  selection_controls()
+  child.type_keys("v")
+  wait_marks(2)
+  child.type_keys("jl")
+  wait_marks(3)
+  local before = child.lua_get("pdf_control().marks()")
+  local width = child.lua_get("pdf_control().slot.width")
+  child.type_keys("2+")
+  wait_drawings(function()
+    return child.lua_get("pdf_control().slot.width") > width
+  end)
+  eq(child.lua_get("pdf_control().marks()"), before)
+  child.type_keys('"ay')
+  wait_marks(0)
+  eq(child.fn.getreg("a"), "First line\nSe")
+end
+
+graphical["monochrome toggles in one PDF split at a time"] = function()
+  selection_controls()
+  local win = child.api.nvim_get_current_win()
+  child.cmd("vsplit")
+  wait_drawings(function(items)
+    return #items == 2
+  end)
+  child.type_keys("<C-r>")
+  eq(child.lua_get("pdf_control().monochrome()"), true)
+  child.api.nvim_set_current_win(win)
+  eq(child.lua_get("pdf_control().monochrome()"), vim.NIL)
+  child.cmd("wincmd p")
+  child.type_keys("<C-r>")
+  eq(child.lua_get("pdf_control().monochrome()"), vim.NIL)
+end
+
+local function drag_in_pdf()
+  child.lua([[
+    local control = pdf_control()
+    local slot = control.slot
+    local pos = vim.fn.win_screenpos(control.win)
+    local width = vim.api.nvim_win_get_width(control.win)
+    local left = math.floor((width - slot.visible_width) / 2)
+    local original = vim.fn.getmousepos
+    local function send(key, y, x)
+      vim.fn.getmousepos = function()
+        return { winid = control.win,
+          screenrow = pos[1] + math.floor(slot.height * y),
+          screencol = pos[2] + left + math.floor(slot.width * x)
+            - (slot.offset or 0),
+        }
+      end
+      assert(pdf_pointer(vim.keycode(key)) == "")
+      vim.fn.getmousepos = original
+    end
+    send("<LeftMouse>", 0.14, 0.16)
+    send("<LeftDrag>", 0.27, 0.218)
+    send("<LeftRelease>", 0.27, 0.218)
+  ]])
+end
+
+graphical["mouse drag selects text in the zoomed PDF pane"] = function()
+  child.lua([[
+    vim.on_key = function(callback)
+      _G.pdf_pointer = callback
+      return 1
+    end
+  ]])
+  selection_controls()
+  child.cmd("vsplit")
+  wait_drawings(function(items)
+    return #items == 2
+  end)
+  local win = child.api.nvim_get_current_win()
+  child.type_keys("4+")
+  wait_drawings(function()
+    return drawing_in(win) and drawing_in(win).scrollbar
+  end)
+  child.type_keys("999h")
+  wait_drawings(function()
+    return drawing_in(win).offset == 0
+  end)
+  drag_in_pdf()
+  wait_marks(3)
+  child.type_keys('"ay')
+  wait_marks(0)
+  eq(child.fn.getreg("a"):match("^First line\nSe"), "First line\nSe")
 end
 
 graphical["the thumb tracks input while a crop finishes"] = function()

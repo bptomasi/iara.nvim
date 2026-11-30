@@ -216,4 +216,18 @@ function M.text(path, page, callback)
   end)
 end
 
+function M.text_layout(path, page, callback)
+  local number = tostring(page)
+  local argv = { "pdftotext", "-f", number, "-l", number, "-tsv", path, "-" }
+  return run(path, argv, {
+    timeout = 15000,
+    stdout = { max_bytes = 4 * 1024 * 1024 },
+  }, function(output, err)
+    if not output then
+      return callback(nil, err)
+    end
+    callback(require("iara.features.pdf.text_layout").parse(output))
+  end)
+end
+
 return M
