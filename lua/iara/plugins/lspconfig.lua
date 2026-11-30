@@ -7,10 +7,6 @@ return {
   event = { "BufReadPre", "BufNewFile" },
   dependencies = { "hrsh7th/cmp-nvim-lsp" },
   config = function()
-    local config = require("iara.config")
-    require("iara.core.lsp").setup()
-    if config.enabled("languages.lua") then
-      require("iara.languages.lua").setup(config.get("languages.lua"))
-    end
+    require("iara.languages").setup()
   end,
 }

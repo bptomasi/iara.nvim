@@ -59,18 +59,13 @@ local function covered(win, slice)
   local layer = api.nvim_win_get_config(win).zindex or 0
   for _, other in ipairs(api.nvim_tabpage_list_wins(0)) do
     local config = api.nvim_win_get_config(other)
-    if config.relative ~= "" and (config.zindex or 0) > layer then
-      local pos = vim.fn.win_screenpos(other)
-      local bordered = config.border and config.border ~= "none"
-      local inset = bordered and 2 or 0
-      if
-        pos[1] < slice.row + slice.rows
-        and pos[1] + api.nvim_win_get_height(other) + inset > slice.row
-        and pos[2] < slice.col + slice.cols
-        and pos[2] + api.nvim_win_get_width(other) + inset > slice.col
-      then
-        return true
-      end
+    if
+      config.relative ~= ""
+      and not config.hide
+      and config.zindex > layer
+      and geometry.overlaps(slice, geometry.window_rect(other, config))
+    then
+      return true
     end
   end
   return false
@@ -205,7 +200,8 @@ local function paint_region(out, region, old, strips)
       slice.rows = math.ceil((frame.last - frame.first + 1) * 6 / slice.cell)
     end
     frame.graphic = frame.graphic or data.pack(frame, frame.first, frame.last)
-    out[#out + 1] = move(slice.row, slice.col) .. frame.graphic
+    out[#out + 1] = move(slice.row, slice.col)
+    out[#out + 1] = frame.graphic
   end
 end
 
@@ -422,12 +418,9 @@ local function paint(damaged)
     api.nvim__redraw({ flush = true })
     flushing = false
   end
-  api.nvim_ui_send(
-    "\27[?2026h\0277"
-      .. normal_background()
-      .. table.concat(out)
-      .. "\0278\27[?2026l"
-  )
+  table.insert(out, 1, "\27[?2026h\0277" .. normal_background())
+  out[#out + 1] = "\0278\27[?2026l"
+  api.nvim_ui_send(table.concat(out))
 end
 
 function M.refresh()
@@ -528,8 +521,15 @@ local function screen_bands()
   return math.max(1, math.floor(vim.o.lines * size().cell_height / 6))
 end
 
-function M.warm(path, rect)
-  cache.warm(path, pixels(rect), screen_bands(), M.refresh)
+function M.warm(path, rect, backward)
+  local shape = pixels(rect)
+  local last = shape.height / 6
+  local count = math.min(last, screen_bands())
+  if backward then
+    cache.stage(path, shape, last - count + 1, last, M.refresh)
+  else
+    cache.warm(path, shape, count, M.refresh)
+  end
 end
 
 function M.ready(path, rect)

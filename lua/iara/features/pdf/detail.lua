@@ -80,23 +80,24 @@ local function variant(page, slot, cell)
     slot.width,
     slot.height,
     slot.visible_width,
-    slot.offset or 0,
     cell.cell_width,
     cell.cell_height,
   }, ":")
 end
 
-local function covers(entry, key, first, last)
+local function covers(entry, key, first, last, shape)
   return entry
     and not entry.cancelled
     and entry.key == key
     and entry.crop.first <= first
     and entry.crop.last >= last
+    and entry.crop.x <= shape.offset
+    and entry.crop.x + entry.crop.width >= shape.offset + shape.width
 end
 
-local function cached(state, key, first, last)
+local function cached(state, key, first, last, shape)
   for index = #state.cache, 1, -1 do
-    if covers(state.cache[index], key, first, last) then
+    if covers(state.cache[index], key, first, last, shape) then
       return index
     end
   end
@@ -158,15 +159,19 @@ function M.picture(state, pane, page, slot, screen)
   pane.detail = pane.detail or {}
   local entry = pane.detail[page]
   local key = variant(page, slot, screen.cell)
-  if covers(entry, key, first, last) then
+  local shape = geometry.pixels(slot, screen.cell)
+  if covers(entry, key, first, last, shape) then
     return entry.path and entry
+  end
+  if entry and state.work == entry then
+    M.discard(entry)
   end
   -- Keep moving with the current image or the base raster. Installing a
   -- different crop mid-scroll forces a full repaint and can stall input.
   if screen.moving then
     return
   end
-  local index = cached(state, key, first, last)
+  local index = cached(state, key, first, last, shape)
   if index then
     entry = remove(state, index)
     attach(state, pane, page, entry)
@@ -189,11 +194,12 @@ function M.prefetch(state, pane, page, slot, screen, first, last)
     return
   end
   local key = variant(page, slot, screen.cell)
+  local shape = geometry.pixels(slot, screen.cell)
   local entry = pane.detail and pane.detail[page]
   if
-    covers(entry, key, first, last)
-    or covers(state.failed_ahead, key, first, last)
-    or cached(state, key, first, last)
+    covers(entry, key, first, last, shape)
+    or covers(state.failed_ahead, key, first, last, shape)
+    or cached(state, key, first, last, shape)
   then
     return
   end
@@ -207,6 +213,7 @@ function M.prefetch(state, pane, page, slot, screen, first, last)
       warm = {
         width = slot.visible_width,
         height = crop.last - crop.first,
+        raster_pixels = geometry.crop_pixels(slot, screen.cell, crop),
         skip = first - crop.first,
         rows = last - first,
       },

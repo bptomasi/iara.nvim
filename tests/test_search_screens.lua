@@ -185,7 +185,7 @@ local function search(request, query)
   child:lua("require('iara.features.search').open(...)", { request })
   wait_screen(request.mode == "content" and "Find in files" or "Find files")
   if query then
-    child:input(query)
+    child:input("i" .. query)
   end
 end
 
@@ -204,6 +204,7 @@ T["an empty Find files lists the project's files"] = function()
   search({ mode = "files" })
   wait_screen("244 files")
   local text = settled()
+  match(text, "NORMAL  244 files")
   -- The file being edited first, then shallow paths before deep ones.
   local order = {}
   for _, path in ipairs({
@@ -217,8 +218,7 @@ T["an empty Find files lists the project's files"] = function()
   eq(order[1] > 0, true)
   eq(order, vim.fn.sort(vim.list_slice(order), "n"))
   has(text, preview_pill("src/pages/Home.tsx"))
-  match(text, "⏎ open")
-  match(text, "C%-g grep files")
+  match(text, "j/k move · i insert · ⏎ open")
   for _, debug in ipairs({ "Best 200", "idle", "0/200", "|", "glob:" }) do
     eq(text:find(debug, 1, true), nil)
   end
@@ -400,8 +400,7 @@ end
 T["the theme picker has Vim keys and a straight frame (UX5)"] = function()
   child:lua("require('iara.theme').pick()")
   wait_screen(pill("Themes"))
-  child:input("<Esc>")
-  wait_screen("NORMAL")
+  match(wait_screen("NORMAL"), "NORMAL  %d+/%d+")
   -- The list opens on the stored theme (chocolate); each `j` previews
   -- the next one. Waiting for each preview keeps the keys in order.
   local function previews(name)
@@ -425,6 +424,16 @@ T["the theme picker has Vim keys and a straight frame (UX5)"] = function()
   child:input("q")
   wait_gone("Themes")
   eq(child:lua("return vim.g.colors_name"), "iara-chocolate")
+end
+
+T["the shortcut guide separates the mode badge from its count"] = function()
+  child:lua([[
+    vim.keymap.set("n", "zx", "<Nop>", { desc = "Git sample" })
+    vim.keymap.set("n", "zy", "<Nop>", { desc = "Find files" })
+    require("iara.features.keymap_help").open()
+  ]])
+  match(wait_screen("NORMAL"), "NORMAL  %d+/%d+")
+  eq(child:lua("return vim.api.nvim_get_mode().mode"), "n")
 end
 
 ---Rows of the screen that contain `text`.

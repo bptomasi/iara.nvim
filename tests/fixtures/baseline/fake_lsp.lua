@@ -1,9 +1,10 @@
 -- Minimal language server for tests, run with `nvim -l fake_lsp.lua LOG`.
 -- It answers initialize, definition (always the first line's `target`
--- word), and completion (one plain item and one snippet), advertises
+-- word), hover, and completion (one plain item and one snippet), advertises
 -- semantic tokens and document colors, and appends every received method
 -- name to LOG so tests can prove which requests were made.
 local log_path = arg[1]
+local link_delay = tonumber(vim.env.IARA_TEST_LINK_DELAY)
 
 local function log(method)
   local file = io.open(log_path, "a")
@@ -38,6 +39,8 @@ end
 
 local CAPABILITIES = {
   definitionProvider = true,
+  documentLinkProvider = { resolveProvider = true },
+  hoverProvider = true,
   completionProvider = { triggerCharacters = { "." } },
   semanticTokensProvider = {
     legend = { tokenTypes = { "variable" }, tokenModifiers = {} },
@@ -72,11 +75,44 @@ local function completion()
   }
 end
 
+local function document_links()
+  if link_delay then
+    vim.uv.sleep(link_delay)
+    link_delay = nil
+  end
+  return {
+    {
+      range = {
+        start = { line = 0, character = 0 },
+        ["end"] = { line = 0, character = 5 },
+      },
+      target = "https://example.com/docs",
+    },
+    {
+      range = {
+        start = { line = 0, character = 15 },
+        ["end"] = { line = 0, character = 21 },
+      },
+      data = true,
+    },
+  }
+end
+
 local HANDLERS = {
   initialize = function()
     return { capabilities = CAPABILITIES }
   end,
   ["textDocument/definition"] = definition,
+  ["textDocument/documentLink"] = document_links,
+  ["documentLink/resolve"] = function(link)
+    link.target = "https://example.com/docs/target"
+    return link
+  end,
+  ["textDocument/hover"] = function()
+    return {
+      contents = { kind = "markdown", value = "Iara hover documentation." },
+    }
+  end,
   ["textDocument/completion"] = completion,
   ["textDocument/semanticTokens/full"] = function()
     return { data = {} }

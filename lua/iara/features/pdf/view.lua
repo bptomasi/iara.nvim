@@ -14,11 +14,12 @@ local CACHE_BYTES = 24 * 1024 * 1024
 local refresh
 local go
 local zoom_step = 25
-local double_tap_ns = 180 * 1e6
+local double_tap_ns = 280 * 1e6
 local repeat_start_ns = 900 * 1e6
 local repeat_idle_ns = 250 * 1e6
 local tap_pause_ns = 130 * 1e6
 local tap_pause_margin_ns = 45 * 1e6
+local max_tap_pause_ns = 180 * 1e6
 local fast_scroll_rows = 4
 local virtual_views = {}
 local pointer_listener
@@ -124,6 +125,11 @@ local function use_text(view, reason)
   vim.keymap.set("n", "k", function()
     go(view, view.page - vim.v.count1)
   end, { buffer = view.buf, desc = "Previous PDF page" })
+  if view.fast_scroll_keys then
+    vim.keymap.del("n", "J", { buffer = view.buf })
+    vim.keymap.del("n", "K", { buffer = view.buf })
+    view.fast_scroll_keys = nil
+  end
   text_page(view)
 end
 
@@ -457,13 +463,23 @@ local function cancel_raster(view, wanted, urgent)
   end
 end
 
-local function warm_next(view, page)
-  local next_raster = view.rasters[page]
-  local slot = view.slots[page]
-  if next_raster and next_raster.warmed ~= slot then
-    next_raster.warmed = slot
-    graphics.warm(next_raster.path, slot)
+local function warm_next(view, neighbor)
+  local raster = neighbor and view.rasters[neighbor.page]
+  if not raster then
+    return
   end
+  local slot, backward = neighbor.slot, neighbor.backward
+  local warmed = raster.warmed
+  if
+    warmed
+    and warmed.slot == slot
+    and warmed.offset == slot.offset
+    and warmed.backward == backward
+  then
+    return
+  end
+  raster.warmed = { slot = slot, offset = slot.offset, backward = backward }
+  graphics.warm(raster.path, slot, backward)
 end
 
 local function sharpen_page(view, queue, visible_count)
@@ -481,11 +497,11 @@ local function sharpen_page(view, queue, visible_count)
   end
 end
 
-local function request_pages(view, queue, wanted, visible_count)
+local function request_pages(view, queue, wanted, visible_count, neighbor)
   update_cache(view, wanted)
   local urgent = urgent_raster(view, queue, visible_count)
   if not urgent and not view.zoom_at then
-    warm_next(view, queue[visible_count + 1])
+    warm_next(view, neighbor)
   end
   if view.job then
     return cancel_raster(view, wanted, urgent)
@@ -619,6 +635,9 @@ local function page_rect(view, win, slot, x, tile)
     rect.y = rect.y + tile.crop.first
     rect.height = tile.crop.last - tile.crop.first
     rect.width, rect.offset = rect.visible_width, nil
+    local cell =
+      { cell_width = view.cell_width, cell_height = view.cell_height }
+    rect.raster_pixels = geometry.crop_pixels(slot, cell, tile.crop)
     rect.on_error = function()
       detail.discard(tile)
       enqueue(view)
@@ -858,18 +877,32 @@ local function window_pages(view, win, pane, add)
   return first - 1, last + 1
 end
 
+local function uncovered_windows(windows, overlays)
+  if #overlays == 0 then
+    return windows
+  end
+  return vim.tbl_filter(function(win)
+    local rect = geometry.window_rect(win, {})
+    for _, overlay in ipairs(overlays) do
+      if geometry.overlaps(rect, overlay) then
+        return false
+      end
+    end
+    return true
+  end, windows)
+end
+
 local function visible_windows(view)
-  local windows = {}
+  local windows, overlays = {}, {}
   local preferred = scroll_delay(view) > 0 and view.scroll_win
     or api.nvim_get_current_win()
   for _, win in ipairs(api.nvim_tabpage_list_wins(0)) do
     local config = api.nvim_win_get_config(win)
-    if config.relative ~= "" and config.focusable then
-      -- The picker returns focus before it finishes closing its floats.
-      -- Wait for WinClosed before restoring graphics under those panels.
-      return {}
-    end
-    if config.relative == "" and api.nvim_win_get_buf(win) == view.buf then
+    if config.relative ~= "" then
+      if config.focusable and not config.hide then
+        overlays[#overlays + 1] = geometry.window_rect(win, config)
+      end
+    elseif api.nvim_win_get_buf(win) == view.buf then
       if win == preferred then
         table.insert(windows, 1, win)
       else
@@ -877,7 +910,29 @@ local function visible_windows(view)
       end
     end
   end
-  return windows
+  return uncovered_windows(windows, overlays)
+end
+
+local function collect_neighbors(adjacent, pane, before, after, backward)
+  local function append(page, from_bottom)
+    local slot = pane.pages[page]
+    if slot then
+      slot.offset = scrollbar.offset(slot.width, slot.visible_width, pane.pan)
+      adjacent[#adjacent + 1] = {
+        page = page,
+        slot = slot,
+        backward = from_bottom,
+      }
+    end
+  end
+  local first, step = after, 1
+  if backward then
+    first, step = before, -1
+  end
+  for offset = 0, 2 do
+    append(first + offset * step, backward)
+  end
+  append(backward and after or before, not backward)
 end
 
 local function draw_visible(view, windows, queue, add)
@@ -885,18 +940,17 @@ local function draw_visible(view, windows, queue, add)
   for _, win in ipairs(windows) do
     local pane = window_layout(view, win)
     local before, after = window_pages(view, win, pane, add)
-    for page = after, after + 2 do
-      adjacent[#adjacent + 1] = { page = page, slot = pane.pages[page] }
-    end
-    adjacent[#adjacent + 1] = { page = before, slot = pane.pages[before] }
+    local backward = view.scroll_win == win and view.detail_direction == -1
+    collect_neighbors(adjacent, pane, before, after, backward)
   end
   local visible_count = #queue
+  local next_neighbor
   for _, neighbor in ipairs(adjacent) do
-    if neighbor.slot then
-      add(neighbor.page, neighbor.slot, false)
+    if add(neighbor.page, neighbor.slot, false) then
+      next_neighbor = next_neighbor or neighbor
     end
   end
-  return visible_count
+  return visible_count, next_neighbor
 end
 
 local function page_requests(view, windows)
@@ -917,14 +971,15 @@ local function page_requests(view, windows)
     if not wanted[page] then
       wanted[page] = true
       queue[#queue + 1] = page
+      return true
     end
   end
-  local ok, visible = pcall(draw_visible, view, windows, queue, add)
+  local ok, visible, neighbor = pcall(draw_visible, view, windows, queue, add)
   if not ok then
     use_text(view, visible)
     return
   end
-  return queue, wanted, visible
+  return queue, wanted, visible, neighbor
 end
 
 local function clear_window_pictures(view, win, pictures)
@@ -955,12 +1010,12 @@ refresh = function(view)
     return
   end
   arrange(view, windows)
-  local queue, wanted, visible = page_requests(view, windows)
+  local queue, wanted, visible, neighbor = page_requests(view, windows)
   if not queue then
     return
   end
   view.tick = view.tick + 1
-  request_pages(view, queue, wanted, visible)
+  request_pages(view, queue, wanted, visible, neighbor)
   if view.repair then
     view.repair = false
     for _, win in ipairs(windows) do
@@ -1014,7 +1069,7 @@ local function content_origin(win)
   return vim.fn.screenpos(win, info.topline, 1)
 end
 
-local function drag_bar(mouse)
+local function drag_bar(mouse, finished)
   local win = drag.win
   local pane = drag.view.panes[win]
   if
@@ -1028,6 +1083,11 @@ local function drag_bar(mouse)
   end
   local col = mouse.screencol - content_origin(win).col + 1
   move_pan(drag.view, win, scrollbar.position(pane.bar, col, drag.grab))
+  if finished and pane.pan_sample and pane.pan_sample.position ~= pane.pan then
+    -- Prioritize the final position over a crop the pointer has passed.
+    pane.pan_sample = nil
+    enqueue(drag.view, true)
+  end
 end
 
 local function press_bar(mouse, view)
@@ -1070,8 +1130,9 @@ end
 
 local function handle_pointer(key, events, buttons)
   if drag and (key == buttons.move or key == buttons.release) then
-    drag_bar(vim.fn.getmousepos())
-    if key == buttons.release then
+    local finished = key == buttons.release
+    drag_bar(vim.fn.getmousepos(), finished)
+    if finished then
       drag = nil
     end
     return ""
@@ -1137,8 +1198,10 @@ local function scroll_key_phase(previous, gap)
   if previous.phase == "pair" then
     -- A held key can also produce a quick pair. A pause before the next
     -- event distinguishes a tap followed by a new hold from steady repeats.
-    local pause =
+    local pause = math.min(
+      max_tap_pause_ns,
       math.max(tap_pause_ns, previous.pair_gap + tap_pause_margin_ns)
+    )
     return gap >= pause and "fast" or "normal"
   end
   return previous.phase
@@ -1170,20 +1233,34 @@ local function scroll_key_rows(view, win, direction)
   return previous.phase == "fast" and fast_scroll_rows or 1
 end
 
-local function bind_scroll_keys(view)
-  for key, direction in pairs({ j = 1, k = -1 }) do
-    local native_key = direction > 0 and "<C-e>" or "<C-y>"
-    local native_scroll = vim.keycode(native_key)
-    vim.keymap.set("n", key, function()
+local function bind_scroll_key(view, key, direction, fast)
+  local native = vim.keycode(direction > 0 and "<C-e>" or "<C-y>")
+  vim.keymap.set(
+    "n",
+    key,
+    function()
       local win = api.nvim_get_current_win()
-      local rows = scroll_key_rows(view, win, direction)
+      if fast then
+        view.scroll_key = nil
+      end
+      local rows = fast and fast_scroll_rows * vim.v.count1
+        or scroll_key_rows(view, win, direction)
       if view.virtual then
         scroll_virtual(view, win, rows * direction)
       else
-        vim.cmd.normal({ args = { rows .. native_scroll }, bang = true })
+        vim.cmd.normal({ args = { rows .. native }, bang = true })
       end
-    end, { buffer = view.buf, desc = "Scroll PDF" })
+    end,
+    { buffer = view.buf, desc = fast and "Scroll PDF quickly" or "Scroll PDF" }
+  )
+end
+
+local function bind_scroll_keys(view)
+  for key, direction in pairs({ j = 1, k = -1 }) do
+    bind_scroll_key(view, key, direction, false)
+    bind_scroll_key(view, key:upper(), direction, true)
   end
+  view.fast_scroll_keys = true
 end
 
 local function virtual_keys(view)
@@ -1500,6 +1577,7 @@ local function watch(view)
     "WinResized",
     "WinScrolled",
     "WinEnter",
+    "WinNew",
     "WinClosed",
     "TabEnter",
     "VimResized",
@@ -1515,8 +1593,8 @@ local function watch(view)
         if pane then
           detail.prune(view.detail, pane)
         end
+        view.repair = view.repair or view.pictures[win] ~= nil
         view.tops[win], view.presented[win], view.panes[win] = nil, nil, nil
-        view.repair = true
       end
       if view.graphical then
         enqueue(view)

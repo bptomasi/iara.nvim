@@ -402,7 +402,7 @@ picker["previews themes live and restores on cancel"] = function()
   wait_shown()
   child.type_keys("<Down>")
   wait_colors("iara-gruvbox_light")
-  child.type_keys("<Esc>", "<Esc>")
+  child.type_keys("<Esc>")
   wait_colors("iara-gruvbox")
   eq(vim.fn.filereadable(state_file()), 0)
 end
@@ -469,13 +469,12 @@ local function picker_open()
   return child.lua_get("#Snacks.picker.get() > 0")
 end
 
-picker["Esc keeps the picker open in Normal mode with list keys"] = function()
+picker["opens in Normal mode with list keys"] = function()
   wait_shown()
-  child.type_keys("<Esc>")
   wait_mode("n")
   eq(picker_open(), true)
   local frame = picker_frame()
-  eq(frame.chip, " NORMAL ")
+  eq(frame.chip, " NORMAL  ")
   match(frame.footer, "j/k move · ⏎ apply · i insert · q cancel")
   -- Moving previews in Normal mode: j, a count, G, gg, k wrapping.
   child.type_keys("j")
@@ -495,7 +494,7 @@ end
 
 picker["q in Normal mode cancels and restores the theme"] = function()
   wait_shown()
-  child.type_keys("<Esc>", "j", "j")
+  child.type_keys("j", "j")
   wait_colors("iara-kanagawa")
   child.type_keys("q")
   wait_colors("iara-gruvbox")
@@ -505,7 +504,7 @@ end
 
 picker["l in Normal mode applies and stores the theme"] = function()
   wait_shown()
-  child.type_keys("<Esc>", "j")
+  child.type_keys("j")
   wait_colors("iara-gruvbox_light")
   child.type_keys("l")
   local stored = child.lua(
@@ -523,7 +522,6 @@ end
 
 picker["i returns to typing, which filters and previews"] = function()
   wait_shown()
-  child.type_keys("<Esc>")
   wait_mode("n")
   child.type_keys("a")
   wait_mode("i")

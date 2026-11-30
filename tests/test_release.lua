@@ -60,7 +60,7 @@ local function search_with(lhs, rows)
   editor:input(lhs)
   local opened = "return _G.Snacks ~= nil and #Snacks.picker.get() == 1"
   eq(editor:wait(opened), true)
-  editor:input("needle")
+  editor:input("ineedle")
   local found = vim.wait(20000, function()
     return editor:lua(ROWS_NAMING, { "needle.txt", rows }) == true
   end, 20)

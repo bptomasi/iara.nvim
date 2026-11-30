@@ -11,6 +11,40 @@
 -- bottom border, as on every other float.
 
 local float = require("iara.core.float")
+local icons = require("iara.core.icons")
+
+local KEYBOARD = "\u{f11c}"
+local DIFF = "\u{f440}"
+local MARKDOWN = "\u{f48a}"
+
+local function group(key, name, icon, hl)
+  return { "<leader>" .. key, group = name, icon = { icon = icon, hl = hl } }
+end
+
+local ICON_RULES = {
+  { pattern = "^keyboard shortcuts$", icon = KEYBOARD, hl = "DiagnosticInfo" },
+  {
+    pattern = "^find files",
+    icon = icons.ACTIONS.files,
+    hl = "DiagnosticInfo",
+  },
+  { pattern = "^find text", icon = icons.ACTIONS.grep, hl = "DiagnosticInfo" },
+  { pattern = "^resume the last search$", icon = icons.ACTIONS.recent },
+  { pattern = "^git changes$", icon = icons.GIT.changed, hl = "Changed" },
+  { pattern = "^git diffs$", icon = DIFF, hl = "DiagnosticInfo" },
+  { pattern = "^git .*history$", icon = icons.ACTIONS.recent, hl = "Special" },
+  { pattern = "^search git", icon = icons.ACTIONS.grep, hl = "DiagnosticInfo" },
+  { pattern = "^compare git", icon = icons.GIT_BRANCH, hl = "Special" },
+  { pattern = "^preview hunk$", icon = DIFF, hl = "DiagnosticInfo" },
+  { pattern = "^stage hunk$", icon = icons.GIT.added, hl = "Added" },
+  { pattern = "^reset hunk", icon = icons.GIT.removed, hl = "Removed" },
+  { pattern = "^toggle markdown", icon = MARKDOWN, hl = "DiagnosticHint" },
+  { pattern = "^themes$", icon = icons.ACTIONS.themes, hl = "Special" },
+  { pattern = "^open directory", icon = icons.FOLDER_OPEN, hl = "Directory" },
+  { pattern = "^focus file explorer$", icon = icons.FOLDER, hl = "Directory" },
+  { pattern = "^new buffer$", icon = icons.ACTIONS.new, hl = "Added" },
+  { pattern = "^close buffer$", icon = "\u{f00d}", hl = "Removed" },
+}
 
 ---Key hints of the bottom border.
 local HINTS = { { "Esc", "close" }, { "BS", "back" } }
@@ -85,9 +119,6 @@ return {
   "folke/which-key.nvim",
   event = "VeryLazy",
   cmd = "WhichKey",
-  keys = {
-    { "<leader>wK", "<cmd>WhichKey<CR>", desc = "Show all mappings" },
-  },
   config = config,
   opts = {
     preset = "classic",
@@ -106,16 +137,18 @@ return {
       breadcrumb = "\u{bb}",
       separator = "",
       group = "\u{25b8} ",
+      rules = ICON_RULES,
     },
     spec = {
-      { "<leader>a", group = "Agents" },
-      { "<leader>f", group = "Find" },
-      { "<leader>g", group = "Git" },
-      { "<leader>m", group = "Markdown" },
-      { "<leader>r", group = "Rename and numbers" },
-      { "<leader>t", group = "Terminal and themes" },
-      { "<leader>w", group = "Which-key" },
-      { "<leader>y", group = "Structured data" },
+      group("a", "Agents", icons.AGENT, "DiagnosticHint"),
+      group("f", "Find", icons.ACTIONS.grep, "DiagnosticInfo"),
+      group("g", "Git", icons.GIT_BRANCH, "Special"),
+      group("m", "Markdown", MARKDOWN, "DiagnosticHint"),
+      group("r", "Rename and numbers", "\u{f040}", "DiagnosticInfo"),
+      group("s", "Diagnostics", icons.DIAGNOSTICS.INFO, "DiagnosticWarn"),
+      group("t", "Terminal and themes", icons.TERMINAL, "DiagnosticOk"),
+      group("w", "Shortcuts", KEYBOARD, "DiagnosticInfo"),
+      group("y", "Structured data", "\u{f0c8b}", "DiagnosticHint"),
     },
   },
 }

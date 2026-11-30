@@ -198,6 +198,7 @@ local function options(state)
     end,
     preview = "none",
     prompt = " ❯ ",
+    focus = "list",
     layout = { layout = layout.compact(#themes, M.WIDTH) },
     actions = state.modal:actions(),
     win = {

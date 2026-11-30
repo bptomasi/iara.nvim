@@ -694,7 +694,8 @@ local function mode_chip()
     local ns = vim.api.nvim_create_namespace("iara.picker.mode")
     local mark = vim.api.nvim_buf_get_extmark_by_id(buf, ns, 1,
       { details = true })
-    return mark[3] and mark[3].virt_text[1][1] or ""
+    local chunks = mark[3] and mark[3].virt_text or {}
+    return chunks[1] and chunks[1][1] or ""
   end)()]])
 end
 
@@ -702,13 +703,10 @@ T["search"]["Normal mode moves, returns to Insert mode, and opens"] = function()
   edit("root_object.json")
   open_search()
   local items = child.lua_get("T.items()")
-  eq(mode(), "i")
-  match(footer(), "^ ⏎ open · C%-v vsplit ")
-  child.type_keys("<Esc>")
-  wait_for("vim.api.nvim_get_mode().mode == 'n'")
+  eq(mode(), "n")
   eq(child.lua_get("T.picker() ~= nil"), true)
   eq(mode_chip(), " NORMAL ")
-  match(child.wo.statuscolumn, "❮")
+  match(child.lua_get("vim.wo[T.picker().input.win.win].statuscolumn"), "❮")
   match(footer(), "^ j/k move · i insert · ⏎ open · q close ")
   child.type_keys("j")
   eq(current_item(), items[2])
@@ -748,8 +746,6 @@ T["search"]["q closes; list and preview are equal panes"] = function()
     eq(frames[1].width, frames[2].width)
     eq(frames[1].height, frames[2].height)
     eq(frames[1].row, frames[2].row)
-    child.type_keys("<Esc>")
-    wait_for("vim.api.nvim_get_mode().mode == 'n'")
     child.type_keys("q")
     wait_for("T.picker() == nil")
   end

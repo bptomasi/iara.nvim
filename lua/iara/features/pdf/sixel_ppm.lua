@@ -5,12 +5,18 @@ local memcmp = ffi.C.memcmp
 
 local LEVELS = 64
 local WHITE = LEVELS - 1
-local RED_LEVELS, GREEN_LEVELS, BLUE_LEVELS = 6, 6, 5
-local COLORS = LEVELS + RED_LEVELS * GREEN_LEVELS * BLUE_LEVELS
 local MAX_EDGE = 4096
 local MAX_BYTES = 8 * 1024 * 1024
 local floor = math.floor
-local char = string.char
+local color_codec
+
+local function color_palette()
+  if not color_codec then
+    local source = debug.getinfo(1, "S").source:sub(2)
+    color_codec = dofile(source:gsub("sixel_ppm%.lua$", "sixel_palette.lua"))
+  end
+  return color_codec
+end
 
 local function sample_at(from, ratio, position)
   local at = (position + 0.5) * ratio - 0.5
@@ -41,7 +47,7 @@ local function read_ppm(path, target, span)
     return
   end
   local first, last = 0, height - 1
-  if span.grayscale ~= nil then
+  if span.grayscale == true or span.colors then
     first, last = source_rows(height, target, span)
   end
   local length = width * (last - first + 1) * 3
@@ -57,7 +63,7 @@ local function is_gray(pixels, bytes)
   for offset = 0, bytes - 3, 3 do
     local red = pixels[offset]
     if red ~= pixels[offset + 1] or red ~= pixels[offset + 2] then
-      return false
+      return false, offset
     end
   end
   return true
@@ -78,46 +84,100 @@ local function samples(from, to, count, offset, stride)
   return { lower = lower, upper = upper, fraction = fraction }
 end
 
-local function repeat_pattern(out, pattern, count)
+local function write_number(out, pos, number)
+  local places = number >= 1000 and 1000 or (number >= 100 and 100 or 1)
+  if places == 1 and number >= 10 then
+    places = 10
+  end
+  while places >= 1 do
+    local digit = floor(number / places)
+    out[pos] = 48 + digit
+    pos = pos + 1
+    number = number - digit * places
+    places = places / 10
+  end
+  return pos
+end
+
+local function write_run(out, pos, pattern, count)
   if count >= 4 then
-    out[#out + 1] = "!" .. count .. char(pattern)
-  elseif count > 0 then
-    out[#out + 1] = char(pattern):rep(count)
+    out[pos] = 33
+    pos = write_number(out, pos + 1, count)
+    out[pos] = pattern
+    return pos + 1
   end
+  for i = 0, count - 1 do
+    out[pos + i] = pattern
+  end
+  return pos + count
 end
 
-local function color_plane(out, masks, first, last)
-  local pattern, run = -1, 0
-  for x = first, last do
-    local next_pattern = masks[x] + 63
-    if pattern == next_pattern then
-      run = run + 1
-    else
-      repeat_pattern(out, pattern, run)
-      pattern, run = next_pattern, 1
+local function skip_empty(masks, words, x, last)
+  while x <= last and x % 4 ~= 0 do
+    if masks[x] ~= 0 then
+      return x
     end
+    x = x + 1
   end
-  repeat_pattern(out, pattern, run)
+  while x + 3 <= last and words[x / 4] == 0 do
+    x = x + 4
+  end
+  while x <= last and masks[x] == 0 do
+    x = x + 1
+  end
+  return x
 end
 
-local function paint_band(out, masks, first, last, width, count)
+local function color_plane(out, pos, masks, words, first, last)
+  local x = first
+  while x <= last do
+    local pattern, start = masks[x], x
+    x = x + 1
+    if pattern == 0 then
+      x = skip_empty(masks, words, x, last)
+    else
+      while x <= last and masks[x] == pattern do
+        x = x + 1
+      end
+    end
+    pos = write_run(out, pos, pattern + 63, x - start)
+  end
+  return pos
+end
+
+local function paint_band(out, masks, first, last, width, count, white)
   -- PDF pages are opaque. Paint white first, then overprint darker pixels.
-  out[#out + 1] = "#" .. WHITE .. "!" .. width .. "~"
+  out[0] = 35
+  local pos = write_number(out, 1, white)
+  out[pos] = 33
+  pos = write_number(out, pos + 1, width)
+  out[pos] = 126
+  pos = pos + 1
+  local words = ffi.cast("const uint32_t*", masks)
   for color = 0, count - 1 do
     if last[color] >= 0 then
-      out[#out + 1] = "$#" .. color
-      repeat_pattern(out, 63, first[color])
+      out[pos], out[pos + 1] = 36, 35
+      pos = write_number(out, pos + 2, color)
+      pos = write_run(out, pos, 63, first[color])
       local base = color * width
-      color_plane(out, masks, base + first[color], base + last[color])
+      pos = color_plane(
+        out,
+        pos,
+        masks,
+        words,
+        base + first[color],
+        base + last[color]
+      )
       ffi.fill(masks + base + first[color], last[color] - first[color] + 1)
       first[color] = width
       last[color] = -1
     end
   end
+  return ffi.string(out, pos)
 end
 
-local function mark(masks, first, last, width, x, color, mask)
-  if color ~= WHITE then
+local function mark(masks, first, last, width, x, color, mask, white)
+  if color ~= white then
     local index = color * width + x
     masks[index] = masks[index] + mask
     first[color] = math.min(first[color], x)
@@ -138,43 +198,27 @@ local function sample_row(image, masks, first, last, y, mask)
     a = a + (source[row1 + right] - a) * dx
     b = b + (source[row2 + right] - b) * dx
     local gray = floor((a + (b - a) * dy) * (WHITE / 255) + 0.5)
-    mark(masks, first, last, image.width, x, gray, mask)
+    mark(masks, first, last, image.width, x, gray, mask, WHITE)
   end
 end
 
-local function palette(grayscale)
+local function grayscale_palette()
   local colors = {}
   for gray = 0, WHITE do
     local value = floor(gray / WHITE * 100 + 0.5)
     colors[#colors + 1] = ("#%d;2;%d;%d;%d"):format(gray, value, value, value)
   end
-  if not grayscale then
-    -- Every band uses the same palette, including bands produced by
-    -- different workers as the viewport moves.
-    for r = 0, RED_LEVELS - 1 do
-      for g = 0, GREEN_LEVELS - 1 do
-        for b = 0, BLUE_LEVELS - 1 do
-          colors[#colors + 1] = ("#%d;2;%d;%d;%d"):format(
-            #colors,
-            floor(r * 100 / (RED_LEVELS - 1) + 0.5),
-            floor(g * 100 / (GREEN_LEVELS - 1) + 0.5),
-            floor(b * 100 / (BLUE_LEVELS - 1) + 0.5)
-          )
-        end
-      end
-    end
-  end
   return table.concat(colors)
 end
 
-local function rgb_index(r, g, b)
-  if r == g and r == b then
-    return floor(r * (WHITE / 255) + 0.5)
+local function rgb_index(image, r, g, b)
+  if r == 255 and g == 255 and b == 255 then
+    return 0
   end
-  local red = floor(r * ((RED_LEVELS - 1) / 255) + 0.5)
-  local green = floor(g * ((GREEN_LEVELS - 1) / 255) + 0.5)
-  local blue = floor(b * ((BLUE_LEVELS - 1) / 255) + 0.5)
-  return LEVELS + (red * GREEN_LEVELS + green) * BLUE_LEVELS + blue
+  if r == 0 and g == 0 and b == 0 then
+    return 1
+  end
+  return image.lookup[color_codec.index(r, g, b)]
 end
 
 local function interpolate(pixels, left, right, dx)
@@ -200,7 +244,8 @@ local function sample_color_row(image, masks, first, last, y, mask)
     local r = channel(pixels, a, b, c, d, dx, dy)
     local g = channel(pixels, a + 1, b + 1, c + 1, d + 1, dx, dy)
     local blue = channel(pixels, a + 2, b + 2, c + 2, d + 2, dx, dy)
-    mark(masks, first, last, image.width, x, rgb_index(r, g, blue), mask)
+    local index = rgb_index(image, r, g, blue)
+    mark(masks, first, last, image.width, x, index, mask, 0)
   end
 end
 
@@ -213,7 +258,7 @@ local function native_gray_row(image, masks, first, last, y, mask)
   local pixels = native_row(image, y)
   for x = 0, image.width - 1 do
     local gray = floor(pixels[x * 3] * (WHITE / 255) + 0.5)
-    mark(masks, first, last, image.width, x, gray, mask)
+    mark(masks, first, last, image.width, x, gray, mask, WHITE)
   end
 end
 
@@ -222,8 +267,8 @@ local function native_color_row(image, masks, first, last, y, mask)
   for x = 0, image.width - 1 do
     local offset = x * 3
     local color =
-      rgb_index(pixels[offset], pixels[offset + 1], pixels[offset + 2])
-    mark(masks, first, last, image.width, x, color, mask)
+      rgb_index(image, pixels[offset], pixels[offset + 1], pixels[offset + 2])
+    mark(masks, first, last, image.width, x, color, mask, 0)
   end
 end
 
@@ -252,9 +297,22 @@ local function row_sampler(native, grayscale)
   return grayscale and sample_row or sample_color_row
 end
 
+local function sample_band(image, sample, masks, first, last, row)
+  local ink = false
+  for bit = 0, 5 do
+    local y = row + bit
+    if row_has_ink(image, y) then
+      sample(image, masks, first, last, y, 2 ^ bit)
+      ink = true
+    end
+  end
+  return ink
+end
+
 local function scan(image, rows, grayscale)
   local width = image.width
-  local count = grayscale and LEVELS or COLORS
+  local count = grayscale and LEVELS or image.color_count
+  local white = grayscale and WHITE or 0
   local sample = row_sampler(image.native, grayscale)
   local masks = ffi.new("uint8_t[?]", width * count)
   local first = ffi.new("int[?]", count)
@@ -263,19 +321,22 @@ local function scan(image, rows, grayscale)
     first[color], last[color] = width, -1
   end
   local bands, bytes = {}, 0
+  -- Each nonzero pixel mask and its preceding gap account for at most
+  -- seven bytes per pixel. Include every plane's header and leading gap.
+  local out = ffi.new("uint8_t[?]", width * 42 + count * 12 + 16)
+  local blank
   for row = 0, rows - 1, 6 do
-    for bit = 0, 5 do
-      local y = row + bit
-      if row_has_ink(image, y) then
-        sample(image, masks, first, last, y, 2 ^ bit)
-      end
+    local ink = sample_band(image, sample, masks, first, last, row)
+    if not ink and not blank then
+      blank = paint_band(out, masks, first, last, width, count, white)
     end
-    local out = {}
-    paint_band(out, masks, first, last, width, count)
-    local band = table.concat(out)
+    local band = ink
+        and paint_band(out, masks, first, last, width, count, white)
+      or blank
     bytes = bytes + #band + 1
     if bytes > MAX_BYTES then
-      return
+      -- The cache will request the remaining visible bands as needed.
+      break
     end
     bands[#bands + 1] = band
   end
@@ -288,10 +349,6 @@ local function prepare(path, width, height, page_width, span)
     return
   end
   local pixels = ffi.cast("const uint8_t*", rgb)
-  local grayscale = span.grayscale
-  if grayscale == nil then
-    grayscale = is_gray(pixels, #rgb)
-  end
   local cols = samples(source_width, page_width, width, span.left, 3)
   local left, right = cols.lower[0], cols.upper[width - 1]
   -- Poppler's detail crop already matches the requested pixel grid.
@@ -312,8 +369,23 @@ local function prepare(path, width, height, page_width, span)
     native = native,
     cols = cols,
     rows = samples(source_height, height, span.rows, span.offset, 1),
-  },
-    grayscale
+  }
+end
+
+local function encode(image, span)
+  local gray, colored_pixel = span.grayscale, nil
+  if gray == nil then
+    gray, colored_pixel = is_gray(image.pixels, #image.bytes)
+  end
+  if gray then
+    return scan(image, span.rows, true), grayscale_palette(), true
+  end
+  local palette = color_palette()
+  local colors = span.colors
+    or palette.build(image.pixels, #image.bytes, colored_pixel)
+  local definitions
+  image.lookup, image.color_count, definitions = palette.unpack(colors)
+  return scan(image, span.rows, false), definitions, false, colors
 end
 
 return function(
@@ -324,7 +396,8 @@ return function(
   first_band,
   last_band,
   grayscale,
-  left
+  left,
+  colors
 )
   first_band, last_band = first_band or 1, last_band or height / 6
   if width < 1 or height < 6 or height % 6 ~= 0 then
@@ -338,6 +411,7 @@ return function(
     rows = (last_band - first_band + 1) * 6,
     grayscale = grayscale,
     left = left or floor((page_width - width) / 2),
+    colors = colors,
   }
   if span.offset < 0 or span.rows < 6 or span.offset + span.rows > height then
     return
@@ -345,9 +419,8 @@ return function(
   if width * span.rows > 12 * 1024 * 1024 then
     return
   end
-  local image, gray = prepare(path, width, height, page_width, span)
+  local image = prepare(path, width, height, page_width, span)
   if image then
-    local bands = scan(image, span.rows, gray)
-    return bands, bands and palette(gray), gray
+    return encode(image, span)
   end
 end

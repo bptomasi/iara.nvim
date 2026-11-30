@@ -228,7 +228,7 @@ local function render_terminal(bufnr, description)
     .. colored(state, literal(description.state))
   local right = join({ { "IaraStatusSafe", safe_text() } })
   local root = root_segment(bufnr)
-  return " " .. left .. "%=" .. right .. (right ~= "" and " " or "") .. root
+  return left .. "%=" .. right .. (right ~= "" and " " or "") .. root
 end
 
 ---Mode block of the current mode: its label with one space of padding

@@ -58,20 +58,26 @@ function M.capture(raster, first, last)
   return { raster = raster, first = first, last = last, bands = bands }
 end
 
-local function packet(frame, pixels, body)
-  return ('\27P0;1;0q"1;1;%d;%d%s%s\27\\'):format(
-    frame.raster.width,
-    pixels,
-    frame.raster.palette,
-    body
-  )
+local function packet_parts(frame, pixels)
+  local header = ('\27P0;1;0q"1;1;%d;%d'):format(frame.raster.width, pixels)
+  return { header, frame.raster.palette }
+end
+
+local function finish_packet(parts)
+  parts[#parts + 1] = "\27\\"
+  return table.concat(parts)
 end
 
 function M.pack(frame, first, last)
   local pixels = (last - first + 1) * 6
   local offset = 1 - frame.first
-  local body = table.concat(frame.bands, "-", first + offset, last + offset)
-  return packet(frame, pixels, body), pixels
+  local parts = packet_parts(frame, pixels)
+  parts[#parts + 1] = frame.bands[first + offset]
+  for index = first + offset + 1, last + offset do
+    parts[#parts + 1] = "-"
+    parts[#parts + 1] = frame.bands[index]
+  end
+  return finish_packet(parts), pixels
 end
 
 local function translation(shift, rows)
@@ -169,16 +175,19 @@ function M.pack_rows(frame, source, height)
   then
     return (M.pack(frame, index, last))
   end
-  local bands = {}
+  local parts = packet_parts(frame, height)
   for row = 0, height - 1, 6 do
     local encoded = encode_rows(frame, index, phase, math.min(6, height - row))
     if not encoded then
       return
     end
-    bands[#bands + 1] = encoded
+    if row > 0 then
+      parts[#parts + 1] = "-"
+    end
+    parts[#parts + 1] = encoded
     index = index + 1
   end
-  return packet(frame, height, table.concat(bands, "-"))
+  return finish_packet(parts)
 end
 
 return M

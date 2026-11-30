@@ -69,9 +69,9 @@ function M.virtual_scroll()
   return sixel ~= nil
 end
 
-function M.warm(path, rect)
+function M.warm(path, rect, backward)
   if sixel then
-    sixel.warm(path, rect)
+    sixel.warm(path, rect, backward)
   end
 end
 

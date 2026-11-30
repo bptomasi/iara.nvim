@@ -162,7 +162,9 @@ local function settled()
 end
 
 local function type_query(text)
-  child.lua("vim.api.nvim_set_current_win(T.picker().input.win.win)")
+  if child.api.nvim_get_mode().mode == "n" then
+    child.type_keys("i")
+  end
   child.type_keys(text)
   wait_for("T.session:snapshot().request.query == ...", { text })
 end
@@ -170,11 +172,9 @@ end
 ---Open a search from the fixture buffer (the root comes from it).
 local function open(request)
   child.lua("if T.picker() then T.picker():close() end")
-  -- Leaving the old prompt stops Insert mode later; let that happen
-  -- before the next picker starts its own Insert mode.
   wait_for("vim.api.nvim_get_mode().mode == 'n'")
   child.lua("T.open(...)", { request })
-  wait_for("vim.api.nvim_get_mode().mode == 'i'")
+  wait_for("vim.bo.filetype == 'snacks_picker_list'")
   settled()
 end
 
@@ -201,7 +201,10 @@ local function default_hits(id)
 end
 
 local function close_picker()
-  child.type_keys("<Esc>", "<Esc>")
+  if child.api.nvim_get_mode().mode == "i" then
+    child.type_keys("<Esc>")
+  end
+  child.type_keys("<Esc>")
   wait_for("T.picker() == nil")
 end
 
@@ -234,7 +237,7 @@ T["Find files lists only file names, in rank order"] = function()
   })
   eq(child.lua_get("T.session:snapshot().content.lane.state"), "idle")
   match(title(), "^ Find files ")
-  eq(child.lua_get("T.status()"), "2 files ")
+  eq(child.lua_get("T.status()"), " NORMAL  2 files ")
 end
 
 local function mock_pdf_preview()
@@ -275,7 +278,7 @@ end
 T["Find files keeps typing in order when clearing a PDF preview"] = function()
   open({ mode = "files" })
   mock_pdf_preview()
-  child.type_keys("u")
+  child.type_keys("i", "u")
   wait_for("T.pdf_cleared == true")
   child.type_keys("fpr")
   eq(child.lua_get("T.query_line()"), "ufpr")
@@ -306,7 +309,7 @@ T["Find in files groups occurrences by file"] = function()
   local groups = #child.lua_get("T.paths('content')")
   eq(
     child.lua_get("T.status()"),
-    ("%d matches in %d files "):format(hits, groups)
+    (" NORMAL  %d matches in %d files "):format(hits, groups)
   )
   match(title(), "^ Find in files ")
 end
@@ -340,10 +343,13 @@ T["errors and truncation get a one-line notice"] = function()
   rendered("invalid regex")
   open({ mode = "files", query = "bulk" })
   rendered("Best 200 of 240 names shown; type to narrow%.")
-  eq(child.lua_get("T.status()"), "200 of 240 files ")
+  eq(child.lua_get("T.status()"), " NORMAL  200 of 240 files ")
   open({ mode = "content", query = "bulkmark" })
   rendered("Stopped at 1,000 matches; refine the search%.")
-  match(child.lua_get("T.status()"), "^first 1,000 matches in %d+ files $")
+  match(
+    child.lua_get("T.status()"),
+    "^ NORMAL  first 1,000 matches in %d+ files $"
+  )
 end
 
 T["Find files lists every file as it opens"] = function()
@@ -355,7 +361,7 @@ T["Find files lists every file as it opens"] = function()
   eq(#ids, 201)
   eq(ids[201], "placeholder")
   eq(vim.tbl_contains(ids, "notice"), false)
-  eq(child.lua_get("T.status()"), ("%d files "):format(eligible))
+  eq(child.lua_get("T.status()"), (" NORMAL  %d files "):format(eligible))
   local last = child.lua_get([[(function()
     local text
     for row in T.picker():iter() do
@@ -381,7 +387,7 @@ T["Find in files waits for a query with a quiet preview"] = function()
   wait_for([[vim.tbl_contains(vim.api.nvim_buf_get_lines(
     T.picker().preview.win.buf, 0, -1, false), "  Nothing selected")]])
   eq(child.lua_get("vim.wo[T.picker().preview.win.win].number"), false)
-  eq(child.lua_get("T.status()"), "")
+  eq(child.lua_get("T.status()"), " NORMAL  ")
   eq(child.lua_get("T.session:snapshot().content.lane.state"), "idle")
   eq(child.lua_get("T.session:snapshot().files.lane.state"), "idle")
 end
@@ -547,7 +553,7 @@ T["selection and cursor survive result updates"] = function()
   eq(child.lua_get("T.current()"), id)
   eq(child.lua_get("T.picker().list:is_selected(T.picker():current())"), true)
   eq(child.lua_get("#T.picker():selected()"), 1)
-  match(child.lua_get("T.status()"), "^1 selected · ")
+  match(child.lua_get("T.status()"), "^ NORMAL  1 selected · ")
 end
 
 T["a record the user returns to keeps the cursor after updates"] = function()
@@ -653,6 +659,7 @@ T["going back restores the previous step"] = function()
   -- Backspace on an empty prompt goes back too.
   chain_next()
   eq(child.lua_get("T.query_line()"), "")
+  eq(child.api.nvim_get_mode().mode, "i")
   child.type_keys("<BS>")
   wait_for("T.session:snapshot().request.mode == 'files'")
   eq(child.lua_get("T.query_line()"), "needle")
@@ -772,7 +779,9 @@ local function mode()
 end
 
 local function normal_mode()
-  child.type_keys("<Esc>")
+  if mode() == "i" then
+    child.type_keys("<Esc>")
+  end
   wait_for("vim.api.nvim_get_mode().mode == 'n'")
 end
 
@@ -798,19 +807,22 @@ local function occurrence_rows()
   end, child.lua_get("T.ids()"))
 end
 
-T["a search reopened over an open one starts in Insert mode"] = function()
+T["reopening from a search prompt starts in Normal mode"] = function()
   open({ mode = "files", query = "needle" })
   for _ = 1, 3 do
-    -- Closing the open picker and opening the next in one call.
-    child.lua("T.open(...)", { { mode = "files", query = "needle" } })
-    vim.wait(300)
+    eq(mode(), "n")
+    eq(child.bo.filetype, "snacks_picker_list")
+    child.type_keys("i")
     eq(mode(), "i")
-    eq(child.bo.filetype, "snacks_picker_input")
+    child.lua("T.open(...)", { { mode = "files", query = "needle" } })
+    wait_for("vim.api.nvim_get_mode().mode == 'n'")
+    eq(child.bo.filetype, "snacks_picker_list")
   end
 end
 
 T["Esc leaves Insert mode and keeps the picker open"] = function()
   open({ mode = "files", query = "needle", case = "sensitive" })
+  child.type_keys("i")
   eq(mode(), "i")
   match(footer(), "^ ⏎ open · C%-g grep files ")
   normal_mode()
@@ -874,7 +886,7 @@ end
 T["i, a, A, I, and / return to Insert mode keeping the query"] = function()
   open({ mode = "files", query = "needle", case = "sensitive" })
   -- `i` returns where Insert mode was left, here two bytes before the end.
-  child.type_keys("<Left>", "<Left>")
+  child.type_keys("i", "<Left>", "<Left>")
   normal_mode()
   child.type_keys("i")
   eq(mode(), "i")
@@ -894,7 +906,7 @@ T["i, a, A, I, and / return to Insert mode keeping the query"] = function()
   eq(child.lua_get("T.query_line()"), "xneedle")
 end
 
-T["q and a second Esc close the picker"] = function()
+T["q and Esc close the picker in Normal mode"] = function()
   for _, keys in ipairs({ { "q" }, { "<Esc>" } }) do
     open({ mode = "files", query = "needle" })
     normal_mode()

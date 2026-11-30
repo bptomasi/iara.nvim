@@ -8,7 +8,7 @@ local fixture = {}
 
 local mirror_root = nil
 
-local function git(args, cwd)
+local function git(args, cwd, expected_code)
   local argv = vim.list_extend({
     "git",
     "-c",
@@ -19,8 +19,12 @@ local function git(args, cwd)
     "init.defaultBranch=main",
   }, args)
   local result = vim.system(argv, { cwd = cwd, text = true }):wait(120000)
-  if result.code ~= 0 then
-    error(table.concat(argv, " ") .. " failed:\n" .. result.stderr, 2)
+  if result.code ~= (expected_code or 0) then
+    local message = "%s exited with %s:\n%s"
+    error(
+      message:format(table.concat(argv, " "), result.code, result.stderr),
+      2
+    )
   end
   return vim.trim(result.stdout)
 end

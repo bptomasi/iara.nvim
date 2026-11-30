@@ -41,7 +41,15 @@ local function default_values()
     keymaps = {},
     plugins = {},
     features = { search = {}, terminal = {}, structured = {}, pdf = {} },
-    languages = { lua = {} },
+    languages = {
+      lua = {},
+      go = {},
+      bash = {},
+      c = {},
+      rust = {},
+      typescript = {},
+      python = {},
+    },
     formatters = { lua = { "stylua" } },
     extras = { agents = true, ai = true },
     -- Startup theme; see iara.theme for its precedence over the last

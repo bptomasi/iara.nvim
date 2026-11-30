@@ -9,14 +9,15 @@ local editor_fixture = {}
 editor_fixture.FAKE_LSP = helpers.iara_dir
   .. "/tests/fixtures/baseline/fake_lsp.lua"
 
----Personal configuration that runs the fake server as lua_ls.
+---Personal configuration that runs the fake server for a language.
 ---@param log string File receiving the server's request log.
+---@param language string? Defaults to Lua.
 ---@return string path
-function editor_fixture.fake_server_personal(log)
+function editor_fixture.fake_server_personal(log, language)
   local path = helpers.temp_dir() .. "/user.lua"
   local cmd = { vim.v.progpath, "-l", editor_fixture.FAKE_LSP, log }
-  local source = "return { languages = { lua = { cmd = %s } } }"
-  helpers.write_file(path, source:format(vim.inspect(cmd)))
+  local source = "return { languages = { [%q] = { cmd = %s } } }"
+  helpers.write_file(path, source:format(language or "lua", vim.inspect(cmd)))
   return path
 end
 

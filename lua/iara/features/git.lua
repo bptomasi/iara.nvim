@@ -57,6 +57,7 @@ local function browse(source, options, hints)
   local state = modal.new()
   local opts = vim.tbl_deep_extend("force", {
     prompt = " ❯ ",
+    focus = "list",
     layout = { layout = layout.layout() },
     actions = state:actions(),
     win = {

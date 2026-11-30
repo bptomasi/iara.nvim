@@ -122,6 +122,21 @@ local function git_mapping(action, desc)
   }
 end
 
+local function guard_comments()
+  local ok, comment = pcall(require, "vim._comment")
+  if not ok or type(comment.operator) ~= "function" then
+    return
+  end
+  local operator = comment.operator
+  comment.operator = function(kind)
+    -- Dot-repeat calls the operator directly. Check when its range is ready.
+    if kind and not vim.bo.modifiable then
+      return ""
+    end
+    return operator(kind)
+  end
+end
+
 ---@class IaraKeymap
 ---@field [1] string|function Right-hand side.
 ---@field desc string?
@@ -156,7 +171,16 @@ M.DEFAULTS = {
   ["n <leader>gB"] = git_mapping("compare", "Compare Git branches and tags"),
   ["n <leader>gG"] = git_mapping("branch_search", "Search Git branches"),
   ["n <leader>g/"] = git_mapping("search", "Search Git patches"),
+  ["n <leader>?"] = { "<cmd>IaraKeys<CR>", desc = "Keyboard shortcuts" },
+  ["x <leader>?"] = { "<cmd>IaraKeys<CR>", desc = "Keyboard shortcuts" },
   ["n <leader>th"] = { "<cmd>IaraTheme<CR>", desc = "Themes" },
+  ["n <leader>wK"] = { "<cmd>IaraKeys<CR>", desc = "Keyboard shortcuts" },
+  ["n <leader>ul"] = {
+    function()
+      require("iara.core.lsp").toggle()
+    end,
+    desc = "Toggle language servers",
+  },
   ["n <leader>sd"] = {
     function()
       vim.diagnostic.setloclist()
@@ -253,6 +277,10 @@ function M.setup(config)
     return
   end
   did_setup = true
+  guard_comments()
+  vim.api.nvim_create_user_command("IaraKeys", function(args)
+    require("iara.features.keymap_help").open(args.args)
+  end, { nargs = "*", desc = "Show a searchable keyboard shortcut guide" })
   vim.api.nvim_create_user_command("IaraGitGrep", function(args)
     require("iara.features.git").branch_search(args.args)
   end, { nargs = "*", desc = "Search text across Git branches" })

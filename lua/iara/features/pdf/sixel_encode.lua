@@ -11,7 +11,7 @@ local function fast_command(entry)
     argv,
     { "-w", tostring(entry.width), "-h", tostring(entry.height) }
   )
-  vim.list_extend(argv, { "-d", "none", "-p", "64" })
+  vim.list_extend(argv, { "-d", "none", "-p", "256" })
   return vim.list_extend(argv, { "-t", "rgb", "-E", "size", entry.path })
 end
 
@@ -63,7 +63,7 @@ local function magick_command(entry)
   resize(argv, entry)
   return vim.list_extend(
     argv,
-    { "-alpha", "off", "+dither", "-colors", "64", "sixel:-" }
+    { "-alpha", "off", "+dither", "-colors", "256", "sixel:-" }
   )
 end
 
@@ -111,10 +111,17 @@ local function encode_ppm(
   first,
   last,
   known,
-  offset
+  offset,
+  colors
 )
-  local ok, bands, palette, grayscale = pcall(function()
-    return dofile(module)(
+  local ok, bands, palette, grayscale, lookup = pcall(function()
+    -- libuv reuses the worker's Lua state across jobs.
+    local encode = package.loaded[module]
+    if not encode then
+      encode = dofile(module)
+      package.loaded[module] = encode
+    end
+    return encode(
       path,
       width,
       height,
@@ -122,11 +129,14 @@ local function encode_ppm(
       first,
       last,
       known,
-      offset
+      offset,
+      colors
     )
   end)
   if ok then
-    return bands or "", palette or "", grayscale
+    -- Send the lookup back only when the worker had to build it.
+    local discovered = not colors and lookup or nil
+    return bands or "", palette or "", grayscale, discovered
   end
   return "", ""
 end
@@ -138,9 +148,9 @@ local function convert(entry, task, done)
 end
 
 function M.start(entry, task, done, classify)
-  local function completed(bands, palette, grayscale)
+  local function completed(bands, palette, grayscale, lookup)
     if grayscale ~= nil then
-      classify(grayscale)
+      classify(grayscale, lookup or entry.colors)
     end
     if task.cancelled then
       return done()
@@ -166,7 +176,8 @@ function M.start(entry, task, done, classify)
       task.first,
       task.last,
       entry.gray,
-      entry.offset
+      entry.offset,
+      entry.colors
     )
   if not queued then
     convert(entry, task, done)

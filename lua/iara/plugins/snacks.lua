@@ -7,5 +7,16 @@ return {
   "folke/snacks.nvim",
   lazy = true,
   dependencies = { "nvim-tree/nvim-web-devicons" },
-  opts = { picker = { enabled = true, ui_select = false } },
+  opts = {
+    picker = {
+      enabled = true,
+      ui_select = false,
+      focus = "list",
+      on_show = function(picker)
+        if picker:is_focused() then
+          picker.input:stopinsert()
+        end
+      end,
+    },
+  },
 }

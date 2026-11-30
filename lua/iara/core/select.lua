@@ -86,6 +86,18 @@ local function decorate(buf, lines)
   end
 end
 
+---Keep the selection visible when invoked from another floating UI.
+local function select_zindex()
+  local layer = 50
+  for _, win in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+    local config = vim.api.nvim_win_get_config(win)
+    if config.relative ~= "" and not config.hide then
+      layer = math.max(layer, config.zindex + 1)
+    end
+  end
+  return layer
+end
+
 local function open_window(buf, lines, title)
   local float = require("iara.core.float")
   local layout = require("iara.features.picker.layout")
@@ -93,6 +105,7 @@ local function open_window(buf, lines, title)
   local width, height = size(lines, title)
   local win = vim.api.nvim_open_win(buf, true, {
     relative = "editor",
+    zindex = select_zindex(),
     width = width,
     height = height,
     row = math.floor((vim.o.lines - height) / 2) - 1,
@@ -178,6 +191,9 @@ local function open_float(items, opts, on_choice)
   decorate(buf, lines)
   local state = { items = items, on_choice = on_choice, buf = buf }
   state.win = open_window(buf, lines, M.title(opts.prompt))
+  if vim.fn.mode():sub(1, 1) == "i" then
+    vim.cmd.stopinsert()
+  end
   map_keys(state)
   vim.api.nvim_create_autocmd("WinLeave", {
     buffer = buf,
@@ -198,6 +214,7 @@ local function snacks_options(count, title)
   return {
     title = title,
     prompt = " ❯ ",
+    focus = "list",
     layout = { layout = layout.compact(count, M.MIN_WIDTH) },
     actions = modal:actions(),
     win = {

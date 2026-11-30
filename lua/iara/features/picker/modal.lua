@@ -1,10 +1,9 @@
 --- Vim-style modes for Iara's Snacks pickers (task UX4).
 ---
---- A picker opens in Insert mode in its prompt. `Esc` leaves Insert mode
---- and the prompt's Normal mode drives the list: `j`/`k` (with counts),
+--- A picker opens in Normal mode with the list focused: `j`/`k` (with counts),
 --- `gg`/`G`, `Ctrl-d`/`Ctrl-u`, `Ctrl-f`/`Ctrl-b`, `H`/`M`/`L`, `o`/`l`
---- open, `v`/`s` split, `p` preview, `q` or a second `Esc` close, and
---- `i`, `a`, `A`, `I`, `/` return to Insert mode with the query kept.
+--- open, `v`/`s` split, `p` preview, `q` or `Esc` close, and
+--- `i`, `a`, `A`, `I`, `/` edit the query. `Esc` leaves Insert mode.
 --- Movement skips rows the picker says are not selectable (group
 --- headers, notices). The prompt glyph turns from `❯` into `❮` and a
 --- `NORMAL` chip shows in Normal mode; the owner redraws them, and its
@@ -17,9 +16,6 @@ local M = {}
 local chip_ns = vim.api.nvim_create_namespace("iara.picker.mode")
 
 M.CHIP = " NORMAL "
-
----Window in which a reopened picker takes back Insert mode (ms).
-M.REOPEN_MS = 200
 
 ---Fallback links of the groups this module draws with.
 M.HIGHLIGHTS = {
@@ -66,7 +62,7 @@ Modal.__index = Modal
 function M.new(opts)
   opts = opts or {}
   return setmetatable({
-    normal = false,
+    normal = true,
     selectable = opts.selectable or function(item)
       return item ~= nil
     end,
@@ -269,40 +265,15 @@ function Modal:set_normal(normal)
   end
 end
 
----Enter Insert mode in the prompt again when the Insert mode left
----behind by a picker closed in this tick (a reopened search) ends: Snacks
----stops it on close, and the stop lands after this picker started its
----own. Only a stop within `REOPEN_MS` counts, never a later `Esc`.
-local function keep_insert(picker)
-  local since = vim.uv.now()
-  vim.api.nvim_create_autocmd("InsertLeave", {
-    buffer = picker.input.win.buf,
-    once = true,
-    callback = function()
-      if vim.uv.now() - since > M.REOPEN_MS then
-        return
-      end
-      vim.schedule(function()
-        local win = picker.input.win
-        if win:valid() and vim.api.nvim_get_current_win() == win.win then
-          vim.cmd.startinsert({ bang = true })
-        end
-      end)
-    end,
-  })
-end
-
----Follow the prompt's mode. Leaving the prompt in Insert mode (to the
----list window) also counts as Normal mode.
+---Follow the prompt's mode after the picker opens on its list.
 ---@param picker table Snacks picker.
----@param reopened boolean? Another picker was closed just before.
-function Modal:attach(picker, reopened)
+function Modal:attach(picker)
   local buf = picker.input.win.buf
   local function on(event, callback)
     vim.api.nvim_create_autocmd(event, { buffer = buf, callback = callback })
   end
-  if reopened and vim.fn.mode():sub(1, 1) == "i" then
-    keep_insert(picker)
+  if picker:is_focused() then
+    picker.input:stopinsert()
   end
   on("InsertLeavePre", function()
     self.insert_col = vim.api.nvim_win_get_cursor(0)[2]
@@ -353,6 +324,16 @@ function M.footer(hints, width)
   })
 end
 
+---Prefix status chunks with the chip and a cell of window background.
+---Separate right-aligned extmarks also use this prefix for the chip.
+function M.with_mode(chunks, normal)
+  if normal then
+    table.insert(chunks, 1, { " " })
+    table.insert(chunks, 1, { M.CHIP, "IaraSearchModeChip" })
+  end
+  return chunks
+end
+
 ---Draw the decorations of a mode: the footer `hints` of the mode
 ---(`{ insert = ..., normal = ... }`), the prompt glyph, and the
 ---`NORMAL` chip on the prompt line.
@@ -367,10 +348,9 @@ function M.draw_mode(picker, normal, hints)
   local mode_hints = normal and hints.normal or hints.insert
   picker_layout.set_footer(picker, M.footer(mode_hints, width))
   M.draw_prompt(picker.input, normal)
-  local chip = normal and { { M.CHIP, "IaraSearchModeChip" } }
   vim.api.nvim_buf_set_extmark(picker.input.win.buf, chip_ns, 0, 0, {
     id = 1,
-    virt_text = chip or { { "" } },
+    virt_text = M.with_mode({}, normal),
     virt_text_pos = "right_align",
   })
 end

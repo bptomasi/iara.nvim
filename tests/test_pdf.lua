@@ -191,6 +191,7 @@ local function mock_graphics()
         path = path, win = win, rect = {
           x = rect.x, width = rect.width, visible = rect.visible_width,
           offset = rect.offset,
+          raster_pixels = rect.raster_pixels,
           scrollbar = rect.scrollbar and rect.scrollbar(),
         },
       }
@@ -220,6 +221,29 @@ end
 
 local graphical = MiniTest.new_set({ hooks = { pre_case = mock_graphics } })
 T["graphics"] = graphical
+
+graphical["a popup beside a PDF leaves its frame alone"] = function()
+  open()
+  local pdf = child.api.nvim_get_current_win()
+  child.cmd("rightbelow vnew")
+  wait_drawings(function(items)
+    return #items == 1 and items[1].win == pdf
+  end)
+  child.lua([[
+    local graphics = require("iara.features.pdf.graphics")
+    _G.invalidated = 0
+    graphics.invalidate = function() _G.invalidated = _G.invalidated + 1 end
+    _G.popup = vim.api.nvim_open_win(vim.api.nvim_create_buf(false, true),
+      true, { relative = "win", win = 0, row = 1, col = 1,
+        width = 12, height = 3 })
+  ]])
+  eq(#drawings(), 1)
+  child.lua("vim.api.nvim_win_close(_G.popup, true)")
+  child.type_keys("i", "test", "<Esc>")
+  eq(child.fn.getline(1), "test")
+  eq(#drawings(), 1)
+  eq(child.lua_get("_G.invalidated"), 0)
+end
 
 graphical["page jumps target the originating PDF split"] = function()
   child.lua([[require("iara.features.pdf.graphics").virtual_scroll =
@@ -409,7 +433,7 @@ graphical["keeps the scroll position when switching buffers"] = function()
   eq(child.fn.line("w0"), 6)
 end
 
-graphical["centers each split and restores images after a float"] = function()
+graphical["a background float only hides the PDF split it covers"] = function()
   open()
   wait_drawings(function(items)
     return #items == 1
@@ -423,18 +447,46 @@ graphical["centers each split and restores images after a float"] = function()
     eq(item.rect.x, math.floor((width - item.rect.width) / 2))
   end
   local pdf_win = child.api.nvim_get_current_win()
+  local right = child.fn.win_getid(2)
   child.lua([[
     _G.overlay = vim.api.nvim_open_win(vim.api.nvim_create_buf(false, true),
-      true, { relative = "editor", row = 1, col = 1, width = 20, height = 3 })
+      false, { relative = "editor", row = 1, col = 1, width = 20, height = 3 })
   ]])
   wait_drawings(function(items)
-    return #items == 0
+    return #items == 1 and items[1].win == right
   end)
   child.api.nvim_set_current_win(pdf_win)
-  eq(#drawings(), 0)
+  eq(#drawings(), 1)
   child.lua("vim.api.nvim_win_close(_G.overlay, true)")
   wait_drawings(function(items)
     return #items == 2
+  end)
+end
+
+graphical["scrolling up warms the preceding page from the bottom"] = function()
+  child.lua([[
+    local graphics = require("iara.features.pdf.graphics")
+    graphics.virtual_scroll = function() return true end
+    graphics.warm = function(path, _, backward)
+      _G.warmed_path, _G.warmed_backward = vim.fs.basename(path), backward
+    end
+  ]])
+  open()
+  wait_drawings(function(items)
+    return #items > 0
+  end)
+  child.type_keys("3+")
+  child.type_keys("]p")
+  wait_drawings(function()
+    return child.lua_get([[vim.w.iara_pdf_page == " 2/3 "]])
+  end)
+  child.type_keys("8j")
+  child.type_keys("k")
+  wait_drawings(function()
+    return child.lua_get([[
+      _G.warmed_backward == true
+        and _G.warmed_path:match("^page%-1%-") ~= nil
+    ]])
   end)
 end
 
@@ -483,6 +535,16 @@ local function detail_path()
   end
 end
 
+local function check_lateral_crop(path)
+  local before = drawings()[1].rect.raster_pixels
+  child.type_keys("l")
+  wait_drawings(function(items)
+    local raster = items[1] and items[1].rect.raster_pixels
+    return raster and raster.offset > before.offset
+  end)
+  eq(detail_path(), path)
+end
+
 graphical["large zoom reuses a native crop during a short scroll"] = function()
   child.o.lines = 45
   child.lua([[
@@ -501,6 +563,7 @@ graphical["large zoom reuses a native crop during a short scroll"] = function()
     return child.lua_get([[select(2, next(_G.preview_tops))() == 2]])
   end)
   eq(detail_path(), first_crop)
+  check_lateral_crop(first_crop)
   child.type_keys("999h")
   wait_drawings(function()
     local path = detail_path()
@@ -630,6 +693,25 @@ graphical["quick pairs keep PDF scrolling fast until a pause"] = function()
   eq(child.fn.line("w0"), 2)
   child.type_keys("3j")
   eq(child.fn.line("w0"), 5)
+end
+
+graphical["a slower double tap can still start fast PDF scrolling"] = function()
+  open()
+  wait_drawings(function(items)
+    return #items == 1
+  end)
+  child.type_keys("j")
+  child.lua([[
+    vim.defer_fn(function() vim.api.nvim_input("j") end, 220)
+    vim.defer_fn(function() vim.api.nvim_input("j") end, 420)
+  ]])
+  wait_drawings(function()
+    return child.fn.line("w0") == 7
+  end)
+  child.type_keys("2J")
+  eq(child.fn.line("w0"), 15)
+  child.type_keys("K")
+  eq(child.fn.line("w0"), 11)
 end
 
 graphical["holding a PDF scroll key keeps the normal repeat step"] = function()
@@ -775,6 +857,58 @@ graphical["the thumb tracks input while a crop finishes"] = function()
   ]])
   wait_drawings(function()
     return drawing_in(win).offset == 0
+  end)
+end
+
+local function mock_scrollbar_mouse()
+  child.lua([[
+    local graphics = require("iara.features.pdf.graphics")
+    graphics.virtual_scroll = function() return true end
+    vim.on_key = function(callback)
+      _G.set_scrollbar = function(key, at_end)
+        local win = vim.api.nvim_get_current_win()
+        local controls = select(2, next(_G.paint_controls))
+        local bar = controls.bar()
+        local pos = vim.fn.win_screenpos(win)
+        local offset = at_end and bar.width - 1 or bar.start
+        local mouse = {
+          winid = win,
+          screenrow = pos[1] + vim.api.nvim_win_get_height(win) - 1,
+          screencol = pos[2] + bar.x + offset,
+        }
+        local original = vim.fn.getmousepos
+        vim.fn.getmousepos = function() return mouse end
+        local ok, result = pcall(callback, vim.keycode(key))
+        vim.fn.getmousepos = original
+        assert(ok, result)
+        assert(result == "")
+      end
+      return 1
+    end
+  ]])
+end
+
+graphical["releasing the scrollbar skips an obsolete crop"] = function()
+  mock_scrollbar_mouse()
+  open()
+  local win = child.api.nvim_get_current_win()
+  wait_drawings(function(items)
+    return #items > 0
+  end)
+  child.type_keys("99+")
+  wait_drawings(function()
+    return drawing_in(win) and drawing_in(win).scrollbar
+  end)
+  local first = drawing_in(win)
+  child.lua([[
+    require("iara.features.pdf.graphics").ready = function() return false end
+    set_scrollbar("<LeftMouse>")
+    set_scrollbar("<LeftDrag>", true)
+  ]])
+  eq(drawing_in(win).offset, first.offset)
+  child.lua([[set_scrollbar("<LeftRelease>", true)]])
+  wait_drawings(function()
+    return drawing_in(win).offset == first.width - first.visible
   end)
 end
 
@@ -975,7 +1109,7 @@ T["Sixel encodes grayscale and reuses color detection"] = function()
     true
   )
   eq(child.lua_get("_G.gray.raster.bands"), { "#63!2~$#0~" })
-  eq(child.lua_get("_G.color.raster.bands"), { "#63!2~$#214~" })
+  eq(child.lua_get("_G.color.raster.bands"), { "#0!2~$#2~" })
   child.lua([[
     local cache = require("iara.features.pdf.sixel_cache")
     local shape = { width = 3, height = 6, page_width = 3 }
@@ -988,6 +1122,7 @@ T["Sixel encodes grayscale and reuses color detection"] = function()
     true
   )
   eq(child.lua_get("_G.second_crop.gray"), false)
+  eq(child.lua_get("_G.second_crop.colors == _G.color.colors"), true)
 end
 
 local function mock_scroll_compositor(cell_height)
@@ -1164,6 +1299,72 @@ T["Sixel enlarges the page and encodes only the center columns"] = function()
   eq((render(path, 2, 6, 4, 1, 1, true, 2)), "#63!2~$#0~~")
 end
 
+local function rgb_bin(bin)
+  return math.floor(bin / 1024), math.floor(bin / 32) % 32, bin % 32
+end
+
+T["Sixel palette lookup picks the nearest color with stable ties"] = function()
+  local ffi = require("ffi")
+  local codec = require("iara.features.pdf.sixel_palette")
+  local pixels =
+    string.char(17, 30, 220, 48, 120, 99, 210, 135, 40, 80, 25, 128)
+  local lookup = codec.build(ffi.cast("const uint8_t*", pixels), #pixels)
+  local seeds = {}
+  for offset = 32769, #lookup, 3 do
+    local seed = codec.index(lookup:byte(offset, offset + 2))
+    seeds[seed] = (offset - 32769) / 3
+  end
+  local order = vim.tbl_keys(seeds)
+  table.sort(order)
+  local expected = {}
+  for bin = 0, 32767 do
+    local r, g, b = rgb_bin(bin)
+    local best, nearest = math.huge, nil
+    for _, seed in ipairs(order) do
+      local pr, pg, pb = rgb_bin(seed)
+      local distance = 2 * (r - pr) ^ 2 + 3 * (g - pg) ^ 2 + (b - pb) ^ 2
+      if distance < best then
+        best, nearest = distance, seeds[seed]
+      end
+    end
+    expected[#expected + 1] = string.char(nearest)
+  end
+  eq(lookup:sub(1, 32768) == table.concat(expected), true)
+end
+
+T["Sixel refreshes the color palette for a sharper source"] = function()
+  local dir = vim.fs.dirname(file)
+  local low, high = dir .. "/low.ppm", dir .. "/high.ppm"
+  local function write(path, pixel)
+    local ppm = assert(io.open(path, "wb"))
+    ppm:write("P6\n2 12\n255\n", pixel:rep(24))
+    ppm:close()
+  end
+  write(low, "\127\127\127")
+  write(high, "\255\0\0")
+  eq(
+    child.lua(
+      [[
+      local low, high = ...
+      local cache = require("iara.features.pdf.sixel_cache")
+      local shape = { width = 2, height = 12, page_width = 2 }
+      local original = cache.warm(low, shape, 1, function() end)
+      assert(vim.wait(2000, function() return original.raster ~= nil end))
+      assert(original.gray)
+      cache.retain(low, high, 12)
+      local updated = cache.prepare(high, shape)
+      assert(updated.raster == original.raster)
+      cache.want(updated, "viewport", 1, 2, true)
+      assert(vim.wait(2000, function() return cache.ready(high, shape) end))
+      return updated.gray == false
+        and updated.raster.palette ~= original.raster.palette
+      ]],
+      { low, high }
+    ),
+    true
+  )
+end
+
 T["Sixel starts the current zoom while two superseded jobs drain"] = function()
   child.lua([[
     _G.jobs = {}
@@ -1189,6 +1390,50 @@ T["Sixel starts the current zoom while two superseded jobs drain"] = function()
     _G.request("current")
   ]])
   eq(child.lua_get("_G.jobs[3]"), { "current", 150, 240 })
+end
+
+T["Sixel reserves the third worker for the focused viewport"] = function()
+  child.lua([[
+    _G.jobs = {}
+    package.loaded["iara.features.pdf.sixel_encode"] = {
+      start = function(entry) table.insert(_G.jobs, entry.path) end,
+    }
+    local cache = require("iara.features.pdf.sixel_cache")
+    local shape = { width = 720, height = 2400, page_width = 720 }
+    _G.request_bands = function(path, focused)
+      local entry = cache.prepare(path, shape, function() end)
+      cache.want(entry, path, 150, 240, focused)
+    end
+    _G.request_bands("side", false)
+    cache.stage("next", shape, 1, 40)
+  ]])
+  eq(child.lua_get("_G.jobs"), { "side", "next" })
+  child.lua('_G.request_bands("other", false)')
+  eq(child.lua_get("_G.jobs"), { "side", "next" })
+  child.lua('_G.request_bands("focused", true)')
+  eq(child.lua_get("_G.jobs"), { "side", "next", "focused" })
+end
+
+T["Sixel can warm the opposite edge of a previously staged page"] = function()
+  child.lua([[
+    _G.jobs = {}
+    package.loaded["iara.features.pdf.sixel_encode"] = {
+      start = function(_, task, done)
+        _G.jobs[#_G.jobs + 1] = { task.first, task.last }
+        _G.finish_old = done
+      end,
+    }
+    local cache = require("iara.features.pdf.sixel_cache")
+    local shape = { width = 720, height = 2400, page_width = 720 }
+    local entry = cache.stage("page", shape, 1, 40)
+    _G.warm_bottom = function()
+      assert(cache.stage("page", shape, 360, 400) == entry)
+      _G.finish_old()
+    end
+  ]])
+  eq(child.lua_get("_G.jobs"), { { 1, 40 } })
+  child.lua("_G.warm_bottom()")
+  eq(child.lua_get("_G.jobs"), { { 1, 40 }, { 360, 400 } })
 end
 
 T["Sixel keeps an in-flight encode ahead of a moving viewport"] = function()
@@ -1239,12 +1484,24 @@ T["partial color bands keep the palette and rightmost pixel"] = function()
   ppm:write((white .. yellow):rep(12), (white .. white):rep(12))
   ppm:close()
   local render = require("iara.features.pdf.sixel_ppm")
-  local full, palette, grayscale = render(path, 1, 24, 2, 1, 4, nil, 1)
+  local full, palette, grayscale, lookup = render(path, 1, 24, 2, 1, 4, nil, 1)
   eq(grayscale, false)
-  eq(full, "#63!1~$#239~-#63!1~$#239~-#63!1~-#63!1~")
-  local partial, colors = render(path, 1, 24, 2, 2, 3, false, 1)
-  eq(partial, "#63!1~$#239~-#63!1~")
+  eq(full, "#0!1~$#2~-#0!1~$#2~-#0!1~-#0!1~")
+  local partial, colors = render(path, 1, 24, 2, 2, 3, false, 1, lookup)
+  eq(partial, "#0!1~$#2~-#0!1~")
   eq(colors, palette)
+end
+
+T["Sixel retains subtle shades of a colored page"] = function()
+  local path = file .. ".ppm"
+  local source = assert(io.open(path, "wb"))
+  local first, second = string.char(12, 38, 61), string.char(16, 45, 74)
+  source:write("P6\n2 6\n255\n", (first .. second):rep(6))
+  source:close()
+  local bands, palette = require("iara.features.pdf.sixel_ppm")(path, 2, 6, 2)
+  eq(palette:find(";2;5;15;24", 1, true) ~= nil, true)
+  eq(palette:find(";2;6;18;29", 1, true) ~= nil, true)
+  eq(bands:find("$#2", 1, true) and bands:find("$#3", 1, true) ~= nil, true)
 end
 
 T["blank bands separate ink without carrying pixel masks"] = function()

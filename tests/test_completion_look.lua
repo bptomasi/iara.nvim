@@ -543,6 +543,18 @@ T["which-key is a bottom frame titled by the prefix"] = function()
   eq(opts.icons.group, "\u{25b8} ")
 end
 
+T["which-key uses themed icons for its shortcut groups"] = function()
+  local opts = which_key_sorted({})
+  local icons = {}
+  for _, group in ipairs(opts.spec) do
+    eq(type(group.icon.hl), "string")
+    eq(vim.api.nvim_strwidth(group.icon.icon) > 0, true)
+    eq(icons[group.icon.icon], nil)
+    icons[group.icon.icon] = true
+  end
+  eq(vim.tbl_count(icons), #opts.spec)
+end
+
 T["which-key keeps its hints in the bottom border"] = function()
   local opts = which_key_sorted({})
   eq(opts.show_help, false)

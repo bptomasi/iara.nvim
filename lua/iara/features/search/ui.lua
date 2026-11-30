@@ -216,13 +216,9 @@ local function draw_status(state)
   if selected > 0 then
     table.insert(chunks, 1, { selected .. " selected · ", "IaraSearchCount" })
   end
-  if state.modal.normal then
-    table.insert(chunks, 1, { picker_modal.CHIP, "IaraSearchModeChip" })
-    table.insert(chunks, 2, { " ", "IaraSearchCount" })
-  end
   vim.api.nvim_buf_set_extmark(input.win.buf, status_ns, 0, 0, {
     id = 1,
-    virt_text = chunks,
+    virt_text = picker_modal.with_mode(chunks, state.modal.normal),
     virt_text_pos = "right_align",
   })
 end
@@ -960,6 +956,7 @@ local function picker_options(state, snapshot)
   return {
     title = "Search",
     prompt = " ❯ ",
+    focus = "list",
     live = true,
     search = snapshot.request.query,
     show_empty = true,
@@ -1046,7 +1043,6 @@ function M.open(session)
     )
     return nil
   end
-  local reopened = active ~= nil
   if active then
     active:close()
   end
@@ -1057,7 +1053,7 @@ function M.open(session)
   active = state.picker
   own_decorations(state, state.picker)
   track_moves(state, state.picker)
-  state.modal:attach(state.picker, reopened)
+  state.modal:attach(state.picker)
   on_input(state)
   follow_focus(state)
   session:on_change(function(next_snapshot)

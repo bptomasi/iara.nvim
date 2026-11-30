@@ -36,10 +36,10 @@ local function holds(code, bufnr)
   return editor:lua(code, { bufnr })
 end
 
----Start an editor whose lua_ls is the fake server; returns its log path.
-local function start_with_fake_server(cwd)
+---Start an editor with the fake server and return its log path.
+local function start_with_fake_server(cwd, language)
   local log = helpers.temp_dir() .. "/requests.log"
-  local personal = editor_fixture.fake_server_personal(log)
+  local personal = editor_fixture.fake_server_personal(log, language)
   local editor_env = vim.tbl_extend("force", env, { IARA_PERSONAL = personal })
   editor = editor_fixture.start(editor_env, cwd)
   return log
@@ -184,6 +184,205 @@ T["highlights eligible Lua with Tree-sitter"] = function()
   eq(wait_for(HIGHLIGHTED, bufnr), true)
 end
 
+T["Go projects show symbol documentation with K"] = function()
+  if vim.fn.executable("go") ~= 1 then
+    MiniTest.skip("Go is not installed")
+  end
+  local dir = helpers.temp_dir()
+  helpers.write_file(dir .. "/go.mod", "module example.com/api\n")
+  local path = dir .. "/cmd/api/main.go"
+  helpers.write_file(path, "package main\n")
+  start_with_fake_server(vim.fs.dirname(path), "go")
+  local bufnr = edit(path)
+  eq(wait_for(ATTACHED, bufnr), true)
+  eq(
+    holds(
+      [[
+    local client = vim.lsp.get_clients({ bufnr = ..., name = "gopls" })[1]
+    return client and client.config.root_dir
+  ]],
+      bufnr
+    ),
+    dir
+  )
+  editor:input("K")
+  eq(
+    editor:wait([[
+    for _, win in ipairs(vim.api.nvim_list_wins()) do
+      if vim.api.nvim_win_get_config(win).relative ~= "" then
+        local buf = vim.api.nvim_win_get_buf(win)
+        if vim.fn.getbufline(buf, 1)[1] == "Iara hover documentation." then
+          return true
+        end
+      end
+    end
+    return false
+  ]]),
+    true
+  )
+end
+
+T["gx opens slow or unresolved links and falls back to hover"] = function()
+  local dir = helpers.temp_dir()
+  local path = dir .. "/main.lua"
+  helpers.write_file(path, LUA_SOURCE)
+  start_with_fake_server(dir)
+  editor:lua([[
+    vim.env.IARA_TEST_LINK_DELAY = "1200"
+    vim.ui.open = function(url) _G.opened_doc = url end
+  ]])
+  eq(wait_for(ATTACHED, edit(path)), true)
+
+  editor:input("gx")
+  eq(editor:wait("return _G.opened_doc == 'https://example.com/docs'"), true)
+
+  editor:lua("vim.api.nvim_win_set_cursor(0, {1, 17})")
+  editor:input("gx")
+  eq(
+    editor:wait("return _G.opened_doc == 'https://example.com/docs/target'"),
+    true
+  )
+
+  editor:lua("vim.api.nvim_win_set_cursor(0, {2, 0}); _G.opened_doc = nil")
+  editor:input("gx")
+  eq(editor:wait("return #vim.api.nvim_list_wins() == 2"), true)
+  eq(editor:lua("return _G.opened_doc == nil"), true)
+end
+
+local SERVER_CASES = {
+  { "main.sh", "bashls", "bash-language-server", "start" },
+  { "main.c", "clangd", "clangd" },
+  { "main.cpp", "clangd", "clangd" },
+  { "main.rs", "rust_analyzer", "rust-analyzer" },
+  { "main.js", "ts_ls", "typescript-language-server", "--stdio" },
+  { "main.ts", "ts_ls", "typescript-language-server", "--stdio" },
+  { "main.py", "pyright", "pyright-langserver", "--stdio" },
+}
+
+local function fake_servers(bin)
+  local launch = "#!/bin/sh\nexec %s -l %s %s\n"
+  local script = launch:format(
+    vim.fn.shellescape(vim.v.progpath),
+    vim.fn.shellescape(editor_fixture.FAKE_LSP),
+    vim.fn.shellescape(bin .. "/requests.log")
+  )
+  for _, case in ipairs(SERVER_CASES) do
+    local path = bin .. "/" .. case[3]
+    helpers.write_file(path, script)
+    assert(vim.uv.fs_chmod(path, 493))
+  end
+  helpers.write_file(
+    bin .. "/cargo",
+    [[#!/bin/sh
+if [ "$1" = metadata ] && [ -n "${IARA_TEST_CARGO_METADATA:-}" ]; then
+  printf '%s\n' "$IARA_TEST_CARGO_METADATA"
+  exit 0
+fi
+exit 1
+]]
+  )
+  assert(vim.uv.fs_chmod(bin .. "/cargo", 493))
+end
+
+T["starts language servers with their required arguments"] = function()
+  local files = {}
+  for _, case in ipairs(SERVER_CASES) do
+    files[case[1]] = "\n"
+  end
+  local dir = editor_fixture.git_repo(files)
+  local bin = helpers.temp_dir()
+  fake_servers(bin)
+  local editor_env = vim.tbl_extend("force", env, {
+    PATH = bin .. ":" .. vim.env.PATH,
+  })
+  editor = editor_fixture.start(editor_env, dir)
+  for _, case in ipairs(SERVER_CASES) do
+    local file, server, executable, arg = unpack(case)
+    local bufnr = edit(dir .. "/" .. file)
+    eq(wait_for(ATTACHED, bufnr), true)
+    local cmd = editor:lua(
+      [[
+      local buf, server = ...
+      local client = vim.lsp.get_clients({ bufnr = buf, name = server })[1]
+      return client and client.config.cmd
+    ]],
+      { bufnr, server }
+    )
+    eq(cmd, { bin .. "/" .. executable, arg })
+  end
+end
+
+T["rust-analyzer attaches after asynchronous Cargo metadata"] = function()
+  local dir = editor_fixture.git_repo({
+    ["crate/Cargo.toml"] = '[package]\nname = "demo"\nversion = "0.1.0"\n',
+    ["crate/src/main.rs"] = "fn main() {}\n",
+  })
+  local bin = helpers.temp_dir()
+  fake_servers(bin)
+  local editor_env = vim.tbl_extend("force", env, {
+    PATH = bin .. ":" .. vim.env.PATH,
+    IARA_TEST_CARGO_METADATA = vim.json.encode({ workspace_root = dir }),
+  })
+  editor = editor_fixture.start(editor_env, dir)
+  local bufnr = edit(dir .. "/crate/src/main.rs")
+  eq(wait_for(ATTACHED, bufnr), true)
+  eq(
+    holds(
+      [[
+      local clients = vim.lsp.get_clients({
+        bufnr = ...,
+        name = "rust_analyzer",
+      })
+      return clients[1] and clients[1].config.root_dir
+    ]],
+      bufnr
+    ),
+    dir
+  )
+end
+
+T["Space ul stops and restarts Iara language servers"] = function()
+  local dir = helpers.temp_dir()
+  local path = dir .. "/main.lua"
+  helpers.write_file(path, LUA_SOURCE)
+  start_with_fake_server(dir)
+  local bufnr = edit(path)
+  eq(wait_for(ATTACHED, bufnr), true)
+  editor:input(" ul")
+  eq(wait_for(DETACHED, bufnr), true)
+  eq(editor:lua("return vim.lsp.is_enabled('lua_ls')"), false)
+  local other = dir .. "/other.lua"
+  helpers.write_file(other, LUA_SOURCE)
+  local other_buf = edit(other)
+  eq(holds(DETACHED, other_buf), true)
+  editor:input(" ul")
+  eq(wait_for(ATTACHED, other_buf), true)
+end
+
+T["LSP preserves buffer mappings set before and after attach"] = function()
+  local dir = helpers.temp_dir()
+  local path = dir .. "/main.lua"
+  helpers.write_file(path, LUA_SOURCE)
+  start_with_fake_server(dir)
+  editor:lua([[
+    vim.api.nvim_create_autocmd("FileType", {
+      pattern = "lua",
+      callback = function(event)
+        vim.keymap.set("n", "gd", "<Nop>", { buffer = event.buf })
+      end,
+    })
+  ]])
+  local bufnr = edit(path)
+  eq(wait_for(ATTACHED, bufnr), true)
+  eq(editor:lua([[return vim.fn.maparg("gd", "n")]]), "<Nop>")
+  editor:lua([[vim.keymap.set("n", "gx", "<Nop>", { buffer = 0 })]])
+  editor:input(" ul")
+  eq(wait_for(DETACHED, bufnr), true)
+  eq(editor:lua([[return vim.fn.maparg("gd", "n")]]), "<Nop>")
+  eq(editor:lua([[return vim.fn.maparg("gx", "n")]]), "<Nop>")
+  eq(editor:lua([[return vim.fn.maparg("gD", "n")]]), "")
+end
+
 T["shows Git hunks for a changed tracked file"] = function()
   local repo = editor_fixture.git_repo({ ["main.lua"] = LUA_SOURCE })
   editor = editor_fixture.start(env, repo)
@@ -192,6 +391,47 @@ T["shows Git hunks for a changed tracked file"] = function()
   editor:lua("vim.api.nvim_buf_set_lines(0, 1, 2, true, { 'changed()' })")
   local hunks = "return #(require('gitsigns').get_hunks(...) or {}) == 1"
   eq(wait_for(hunks, bufnr), true)
+end
+
+T["Git changes lists staged, unstaged, and untracked files"] = function()
+  local repo = editor_fixture.git_repo({
+    ["staged.txt"] = "before\n",
+    ["worktree.txt"] = "before\n",
+    ["clean.txt"] = "unchanged\n",
+  })
+  helpers.write_file(repo .. "/staged.txt", "staged change\n")
+  eq(helpers.run({ "git", "add", "staged.txt" }, { cwd = repo }).code, 0)
+  helpers.write_file(repo .. "/worktree.txt", "worktree change\n")
+  helpers.write_file(repo .. "/untracked.txt", "untracked content\n")
+  editor = editor_fixture.start(env, helpers.temp_dir())
+  edit(repo .. "/worktree.txt")
+  editor:input(" gS")
+  eq(
+    editor:wait([[
+      local git = require("snacks").picker.get({ source = "git_status" })[1]
+      if not git or #git:items() ~= 3 then return false end
+      local status = {}
+      for _, item in ipairs(git:items()) do status[item.file] = item.status end
+      local source = vim.api.nvim_win_get_buf(git.main)
+      return git:cwd() == vim.fs.dirname(vim.api.nvim_buf_get_name(source))
+        and status["staged.txt"] == "M "
+        and status["worktree.txt"] == " M"
+        and status["untracked.txt"] == "??"
+    ]]),
+    true
+  )
+  editor:input("iworktree")
+  eq(
+    editor:wait([[
+      local git = require("snacks").picker.get({ source = "git_status" })[1]
+      local buf = git and git.preview.win.buf
+      if not buf or not vim.api.nvim_buf_is_valid(buf) then return false end
+      local preview = table.concat(vim.fn.getbufline(buf, 1, "$"), "\n")
+      return preview:find("worktree change", 1, true) ~= nil
+        and preview:find("before", 1, true) ~= nil
+    ]]),
+    true
+  )
 end
 
 T["a large file attaches no server, parser, or Git work"] = function()

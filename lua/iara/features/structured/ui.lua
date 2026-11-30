@@ -585,6 +585,7 @@ local function picker_options(picker_state, bufnr, result)
       preview_row(picker_state, ctx)
     end,
     prompt = " ❯ ",
+    focus = "list",
     layout = { preview = true, layout = picker_module("layout").layout() },
     actions = actions(picker_state.modal),
     win = { input = { keys = keys("input") }, list = { keys = keys("list") } },
@@ -610,7 +611,6 @@ function M.open_key_search(bufnr, result)
     )
     return nil
   end
-  local reopened = active ~= nil
   if active then
     active:close()
   end
@@ -622,7 +622,7 @@ function M.open_key_search(bufnr, result)
     snacks.picker.pick(picker_options(picker_state, bufnr, result))
   active = picker_state.picker
   picker_state.modal:decorate(active, hints())
-  picker_state.modal:attach(active, reopened)
+  picker_state.modal:attach(active)
   return active
 end
 

@@ -288,8 +288,15 @@ every `false` in the personal layer wins over it.
 
 ## Mappings and commands
 
-The leader is `Space`. `Space wK` lists every mapping; which-key shows
-the groups below.
+The leader is `Space`. Pause after pressing it to see the available key
+groups and their icons. Press `Space ?`, `Space wK`, or run
+`:IaraKeys [query]` to search mappings by key, action, or mode. The guide
+includes global and current-buffer mappings, including keys without
+`Space`, grouped by category. Press `Ctrl-g` to see each category and
+its shortcut count. Choose a category and press `i` to search within
+it. Select **All** to reset the filter. The details pane explains the
+selected action and its scope. `Enter` focuses that pane and `F1`
+opens Neovim's index of built-in commands.
 
 ### Search
 
@@ -300,10 +307,10 @@ the groups below.
 | `Space fa` | | Find files, including hidden and ignored |
 | `Space fr` | `:IaraSearchResume` | Resume the last search |
 
-The picker opens in Insert mode in its prompt, so you can type at once.
-`Esc` switches to Normal mode, where Vim keys move in the list; the
-prompt glyph turns from `❯` into `❮`, a `NORMAL` chip appears, and the
-footer lists the keys of the mode. A second `Esc` closes the picker.
+The picker opens in Normal mode with the list focused. Press `i` to
+type a query. In Insert mode, `Esc` returns to Normal mode. In Normal
+mode, `Esc` closes the picker. The prompt and footer show the current
+mode and its shortcuts.
 
 In Normal mode:
 
@@ -349,8 +356,8 @@ The list and the preview are two panes of equal size, side by side on
 editors at least 120 columns wide and stacked on narrower ones. JSON key
 search (`Space ys`) has the same layout and modes.
 
-Chained filters narrow step by step. For example, `Space ff`, type
-`test`, press `Ctrl-g`, and type `useEffect`: the title reads
+Chained filters narrow step by step. For example, open `Space ff`,
+press `i`, type `test`, press `Ctrl-g`, and type `useEffect`. The title reads
 `Files: test (5) › Contains: useEffect`, and only those five files are
 searched. `Ctrl-g` again keeps the files that contain matches and lets
 you filter them by name; `Ctrl-o` goes back with the previous query and
@@ -552,6 +559,10 @@ component containing a dot, as in `config."app.port"`.
 | `Space gS` | | Browse changed files in the Git worktree |
 | `gd` / `gD` | | Definition / declaration (LSP) |
 | `Space D` / `Space ra` | | Type definition / rename (LSP) |
+| `K` (Normal) | | Documentation for the symbol under the cursor (LSP) |
+| `gx` (Normal) | | Open a link or show the symbol documentation (LSP) |
+| `Ctrl-s` (Insert) | | Signature and parameters of the current call (LSP) |
+| `Space ul` (Normal) | | Toggle Iara's language servers for this session |
 
 In Insert mode, braces, parentheses, brackets, quotes, and backticks
 pair automatically at the end of a line or before whitespace or a
@@ -599,6 +610,34 @@ common ancestor. `Space g/` searches for literal text in commit patches.
 snapshots of local and remote-tracking branches. `Enter` opens the
 matching snapshot at that line without changing branches.
 
+#### Language servers
+
+Iara starts the matching server when it finds its executable in Mason
+or on `PATH`. Run `:MasonInstall <package>` for the languages you use and
+restart Iara. Mason accepts multiple package names in one command.
+
+| Language | Mason package | Configuration |
+| --- | --- | --- |
+| Lua | `lua-language-server` | `languages.lua` |
+| Go | `gopls` | `languages.go` |
+| Bash | `bash-language-server` | `languages.bash` |
+| C, C++ | `clangd` | `languages.c` |
+| Rust | `rust-analyzer` | `languages.rust` |
+| JS, TS | `typescript-language-server` | `languages.typescript` |
+| Python | `pyright` | `languages.python` |
+
+In Go, put the cursor on `NewServeMux` in `http.NewServeMux()` and press
+`K` to read its signature and documentation. Press `K` again to enter the
+popup and `q` to close it. Use `gd` to open the definition.
+Use `gx` on `fmt` in `import "fmt"` to open the package's documentation.
+These keys work across Iara's language servers. If the server provides
+hover information without a link, `gx` opens the hover popup.
+
+Set a language entry to `false` to disable it, or set its `cmd` to a
+list starting with an absolute executable path. Use its `settings` map
+for server settings, for example `languages.go.settings.gopls`.
+Press `Space ul` again to restart the enabled servers.
+
 ### PDFs
 
 Open a local PDF with `:IaraPDF path/to/file.pdf`, `:edit`, or by selecting
@@ -607,7 +646,8 @@ Scroll continuously with the mouse wheel, `j`, `k`, `Ctrl-d`, or `Ctrl-u`.
 In the graphical viewer, tap `jj` or `kk` quickly and hold the second
 press to scroll four lines per repeat once the repeats start. Holding
 one key from the first press uses one line per repeat. The faster speed
-resets after a pause or direction change.
+resets after a pause or direction change. Use `J` or `K` to scroll four
+lines per press or repeat directly.
 Use `]p` and `[p` to jump by page, `gg` and `G` to jump to either end,
 and `q` to close the viewer. Type `:42<Enter>` or `42G` to jump straight
 to page 42, or press `gp` to open the page prompt.
@@ -622,8 +662,9 @@ use `h` and `l`, or scroll horizontally with the mouse.
 
 The file picker previews the first page. Graphical viewing uses Poppler
 (`pdfinfo` and `pdftoppm`), ImageMagick, and a compatible terminal. Foot
-encodes visible Sixel bands directly and can fall back to `img2sixel` or
-ImageMagick. Kitty and Ghostty use the Kitty graphics protocol. The viewer
+encodes visible Sixel bands directly, sharing a page-specific color
+palette across bands, and can fall back to `img2sixel` or ImageMagick.
+Kitty and Ghostty use the Kitty graphics protocol. The viewer
 renders visible pages and preloads adjacent ones. With text-only
 viewing, the picker uses `pdftotext` and `j` and `k` move by page in the
 viewer. Poppler's commands are in `poppler-utils` on Debian and Ubuntu.
@@ -666,12 +707,12 @@ Themes: `chocolate` (default), `catppuccin`, `everforest`,
 (light), `kanagawa`, `nord`, `onedark`, `rosepine`, `tokyonight`. Each is
 also `:colorscheme iara-<name>`.
 
-The picker previews the theme under the cursor and has the same modes
-as the search pickers: type to filter, `Esc` for Normal mode, where
+The picker previews the theme under the cursor and opens in Normal
+mode. Press `i` to filter. In Normal mode,
 `j`/`k`, counts, `gg`/`G`, `Ctrl-d`/`Ctrl-u`, `Ctrl-f`/`Ctrl-b`, and
 `H`/`M`/`L` move; `Enter`, `o`, or `l` apply and remember the theme;
-`q` or a second `Esc` cancel and bring back the previous theme; `i`,
-`a`, `A`, `I`, `/` return to typing. Each row shows the theme's type
+`q` or `Esc` cancel and bring back the previous theme. Press `Esc` while
+typing to return to Normal mode. Each row shows the theme's type
 (`dark` or `light`; type it to filter), `✓` on the remembered theme,
 and swatches of its background, chrome, accent, tide, and state
 colors.

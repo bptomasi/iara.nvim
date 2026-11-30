@@ -171,9 +171,10 @@ local function available(next_task)
   if next_task.priority == 0 then
     return total < 2 and not background
   end
-  -- At most one extra interactive encode can pass retired workers still
-  -- draining from libuv. Speculation never uses the reserved capacity.
-  return total < 2 or (total == 2 and obsolete)
+  -- Reserve one worker for the focused viewport while prefetch or a
+  -- cancelled job drains. Unfocused windows still get the regular slots.
+  return total < 2
+    or (total == 2 and next_task.priority == 2 and (obsolete or background))
 end
 
 local function intersects(task, span)
@@ -253,31 +254,44 @@ local function store(entry, task, result, full)
   bound(entry)
 end
 
+local function complete(task, result, full)
+  local entry = task.entry
+  inflight[task] = nil
+  if not task.cancelled and owns(entry) then
+    entry.task = nil
+    if result then
+      store(entry, task, result, full)
+    else
+      entry.failed = true
+    end
+    if task.priority > 0 or entry.hint or entry.failed then
+      entry.ready()
+    end
+  end
+  schedule(entry)
+end
+
 local function start(task)
   local entry = task.entry
+  local path = entry.path
   pending[entry], entry.task, inflight[task] = nil, task, true
-  local source = sources[entry.path] or {}
-  sources[entry.path] = source
-  entry.gray = source.gray
+  local source = sources[path] or {}
+  sources[path] = source
+  if entry.gray == nil then
+    entry.gray, entry.colors = source.gray, source.colors
+  end
   -- The source can be forgotten while its worker finishes. The captured
   -- table is detached then, so it cannot classify a replacement raster.
-  local function classify(gray)
-    source.gray = gray
+  local function classify(gray, colors)
+    if entry.path == path then
+      entry.gray, entry.colors = gray, colors
+    end
+    if source.gray == nil then
+      source.gray, source.colors = gray, colors
+    end
   end
   encoder.start(entry, task, function(result, full)
-    inflight[task] = nil
-    if not task.cancelled and owns(entry) then
-      entry.task = nil
-      if result then
-        store(entry, task, result, full)
-      else
-        entry.failed = true
-      end
-      if task.priority > 0 or entry.hint or entry.failed then
-        entry.ready()
-      end
-    end
-    schedule(entry)
+    complete(task, result, full)
   end, classify)
 end
 
@@ -315,12 +329,17 @@ local function matches(entry, path, shape)
     and entry.offset == (shape.offset or 0)
 end
 
-local function take(path, shape)
+local function find_history(path, shape)
   for i, entry in ipairs(history) do
     if matches(entry, path, shape) then
-      return remove_history(i)
+      return i, entry
     end
   end
+end
+
+local function take(path, shape)
+  local index = find_history(path, shape)
+  return index and remove_history(index)
 end
 
 local function new_entry(path, shape, ready)
@@ -440,6 +459,22 @@ function M.drop(entry, key)
   end
 end
 
+local function stage_hint(entry, first, last, ready)
+  entry.ready = ready or entry.ready
+  local hint = entry.hint
+  if hint and hint.first == first and hint.last == last then
+    return entry
+  end
+  if not entry.failed and missing(entry, first, last) then
+    entry.hint = { first = first, last = last }
+    if entry.task and not intersects(entry.task, entry.hint) then
+      cancel(entry)
+    end
+    schedule(entry)
+  end
+  return entry
+end
+
 function M.stage(path, shape, first, last, ready)
   local variants = entries[path]
   local active = variants and variants[shape_key(shape)]
@@ -447,21 +482,20 @@ function M.stage(path, shape, first, last, ready)
     return active
   end
   if matches(staged[path], path, shape) then
-    return staged[path]
+    return stage_hint(staged[path], first, last, ready)
   end
-  for _, entry in ipairs(history) do
-    if matches(entry, path, shape) then
-      return entry
-    end
+  local index, cached = find_history(path, shape)
+  if cached and not missing(cached, first, last) then
+    return cached
   end
   local previous = staged[path]
+  local entry = index and remove_history(index)
+    or new_entry(path, shape, ready or function() end)
+  entry.hint = nil
   retire(previous)
   remember(previous)
-  local entry = new_entry(path, shape, ready or function() end)
-  entry.hint = { first = first, last = last }
   staged[path] = entry
-  schedule(entry)
-  return entry
+  return stage_hint(entry, first, last, ready)
 end
 
 function M.warm(path, shape, count, ready)
@@ -480,7 +514,9 @@ function M.retain(old_path, new_path, max_size)
   for _, entry in ipairs(history) do
     if entry.path == old_path and reusable(entry) then
       entry.path = new_path
-      entry.gray = nil
+      -- The old raster is still useful, but the new source may reveal color
+      -- or detail that was absent from the lower-resolution palette.
+      entry.gray, entry.colors = nil, nil
     end
   end
   M.forget(old_path)

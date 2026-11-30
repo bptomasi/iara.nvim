@@ -1076,14 +1076,14 @@ quickfix list.
 ### 9.9 `iara.features.picker.modal` and `.layout` (UX4): modes, panes
 
 Every Iara picker (Find files, Find in files, chained steps, the key
-search of D4) opens in Insert mode in its prompt. `Esc` leaves Insert
-mode without closing; the prompt's Normal mode drives the list. Keys of
+search of D4) opens in Normal mode with its list focused. `i` edits
+the query in the prompt and `Esc` returns to Normal mode. Keys of
 Normal mode (also bound in the list window): `j`/`k` and arrows with
 counts (wrapping), `gg`/`G`, `Ctrl-d`/`Ctrl-u` half a page (both
 modes), `Ctrl-f`/`Ctrl-b` a page (Insert mode keeps them for preview
 scrolling), `H`/`M`/`L`, `Enter`/`o`/`l` open, `v`/`s` vertical and
-horizontal split, `p` toggles the preview, `q` or a second `Esc`
-close, `i` returns to Insert mode at the column it was left, `a`, `A`,
+horizontal split, `p` toggles the preview, `q` or `Esc` close,
+`i` returns to Insert mode at the column it was left, `a`, `A`,
 and `/` at the end of the query, `I` at its start. Every other picker
 key (`Tab`, `Ctrl-q`, `Ctrl-g`, `Ctrl-o`, `Alt-*`, `Ctrl-v`, `Ctrl-s`)
 works in both modes. Movement skips rows the owner reports as not
@@ -1096,10 +1096,8 @@ list, so a Normal mode move is a user move for X2's cursor retention.
 ---  on_mode: fun(normal: boolean)? }?
 ---@return IaraPickerModal modal Fields `normal`, `insert_col`; methods
 ---  actions() (Snacks actions: movement replacing Snacks' own names, and
----  the `iara_*` mode actions), attach(picker, reopened) (follow the
----  prompt's mode, calling `on_mode` on each change; `reopened`: a
----  picker was closed just before, so Insert mode is taken back when the
----  stop Snacks issued on that close lands within 200 ms),
+---  the `iara_*` mode actions), attach(picker) (follow the prompt's
+---  mode, calling `on_mode` on each change),
 ---  step(picker, delta), go(picker, index, direction).
 function M.new(opts) end
 ---Normal mode keys of the "input" or "list" window (Snacks `keys`).

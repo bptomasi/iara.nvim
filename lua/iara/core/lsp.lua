@@ -15,14 +15,32 @@ local eligibility = require("iara.core.eligibility")
 ---Servers enabled through M.enable(), by name.
 ---@type table<string, boolean>
 local owned = {}
+local enabled = true
+
+local function default_action(action)
+  return function()
+    action()
+  end
+end
 
 ---Buffer mappings set on attach, removed when the last server detaches:
 ---`{ lhs, rhs, desc, modes? }` (Normal mode unless `modes` is given).
 local ATTACH_KEYMAPS = {
-  { "gd", vim.lsp.buf.definition, "Go to definition" },
-  { "gD", vim.lsp.buf.declaration, "Go to declaration" },
-  { "<leader>D", vim.lsp.buf.type_definition, "Go to type definition" },
-  { "<leader>ra", vim.lsp.buf.rename, "Rename symbol" },
+  { "gd", default_action(vim.lsp.buf.definition), "Go to definition" },
+  {
+    "gx",
+    function()
+      require("iara.core.lsp_docs").open(M.hover)
+    end,
+    "Open documentation link",
+  },
+  { "gD", default_action(vim.lsp.buf.declaration), "Go to declaration" },
+  {
+    "<leader>D",
+    default_action(vim.lsp.buf.type_definition),
+    "Go to type definition",
+  },
+  { "<leader>ra", default_action(vim.lsp.buf.rename), "Rename symbol" },
   {
     "K",
     function()
@@ -57,6 +75,24 @@ function M.capabilities()
   return capabilities
 end
 
+local function guarded_callback(bufnr, on_dir)
+  local function accept(root)
+    if enabled and eligibility.is_eligible(bufnr) then
+      on_dir(root)
+    end
+  end
+  return function(root)
+    -- Cargo metadata and other async resolvers may finish in a libuv callback.
+    if vim.in_fast_event() then
+      vim.schedule(function()
+        accept(root)
+      end)
+    else
+      accept(root)
+    end
+  end
+end
+
 ---`root_dir` that admits only eligible buffers and otherwise keeps the
 ---server definition's own root rules.
 ---@param base vim.lsp.Config Resolved definition before Iara's changes.
@@ -64,11 +100,11 @@ end
 function M.gated_root_dir(base)
   local original, markers = base.root_dir, base.root_markers
   return function(bufnr, on_dir)
-    if not eligibility.is_eligible(bufnr) then
+    if not enabled or not eligibility.is_eligible(bufnr) then
       return
     end
     if type(original) == "function" then
-      return original(bufnr, on_dir)
+      return original(bufnr, guarded_callback(bufnr, on_dir))
     end
     if type(original) == "string" then
       return on_dir(original)
@@ -89,7 +125,63 @@ function M.enable(name, overrides)
   })
   vim.lsp.config(name, config)
   owned[name] = true
-  vim.lsp.enable(name)
+  vim.lsp.enable(name, enabled)
+end
+
+---Toggle Iara's language servers for this session.
+function M.toggle()
+  enabled = not enabled
+  local names = vim.tbl_keys(owned)
+  if #names > 0 then
+    vim.lsp.enable(names, enabled)
+  end
+  vim.notify(enabled and "Iara LSP enabled" or "Iara LSP disabled")
+end
+
+local function valid_cmd(cmd)
+  if not vim.islist(cmd) or #cmd == 0 then
+    return false
+  end
+  for _, item in ipairs(cmd) do
+    if type(item) ~= "string" then
+      return false
+    end
+  end
+  return vim.startswith(cmd[1], "/")
+end
+
+---Resolve a configured command, then check Mason and PATH.
+---@param mason_package string? Defaults to the name of the executable.
+---@return string[]|nil cmd
+---@return IaraError|nil err
+function M.server_command(language, executable, cmd, mason_package)
+  if cmd ~= nil then
+    if not valid_cmd(cmd) then
+      local text = "languages.%s.cmd must be a list of strings starting"
+        .. " with an absolute path"
+      return nil, { code = "invalid_cmd", message = text:format(language) }
+    end
+    if vim.fn.executable(cmd[1]) == 0 then
+      return nil,
+        { code = "not_found", message = cmd[1] .. " is not executable" }
+    end
+    return vim.deepcopy(cmd)
+  end
+  local mason = vim.fn.stdpath("data") .. "/mason/bin/" .. executable
+  if vim.fn.executable(mason) == 1 then
+    return { mason }
+  end
+  local on_path = vim.fn.exepath(executable)
+  if on_path ~= "" then
+    return { on_path }
+  end
+  local text =
+    "%s not found; install it with :MasonInstall %s or put it on PATH"
+  return nil,
+    {
+      code = "not_found",
+      message = text:format(executable, mason_package or executable),
+    }
 end
 
 ---Tell the user once, when a buffer of `filetypes` opens, that a server
@@ -116,15 +208,52 @@ local function owned_clients(bufnr)
   end, vim.lsp.get_clients({ bufnr = bufnr }))
 end
 
+local function with_buffer_maps(bufnr, update)
+  vim.api.nvim_buf_call(bufnr, function()
+    for _, map in ipairs(ATTACH_KEYMAPS) do
+      for _, mode in ipairs(map[4] or { "n" }) do
+        local existing = vim.fn.maparg(map[1], mode, false, true)
+        update(mode, map, existing)
+      end
+    end
+  end)
+end
+
+local function apply_maps(bufnr)
+  with_buffer_maps(bufnr, function(mode, map, existing)
+    -- Replace Neovim's automatic hover with the Iara hover float.
+    local builtin_hover = map[1] == "K"
+      and existing.desc == "vim.lsp.buf.hover()"
+    if existing.buffer ~= 1 or builtin_hover then
+      vim.keymap.set(mode, map[1], map[2], { buffer = bufnr, desc = map[3] })
+    end
+  end)
+end
+
 local function on_attach(args)
   local client = vim.lsp.get_client_by_id(args.data.client_id)
   if not client or not owned[client.name] then
     return
   end
-  for _, map in ipairs(ATTACH_KEYMAPS) do
-    local opts = { buffer = args.buf, desc = map[3] }
-    vim.keymap.set(map[4] or "n", map[1], map[2], opts)
+  if not enabled then
+    -- A root resolved just before the toggle may still have a start queued.
+    client:stop()
+    return
   end
+  if not eligibility.is_eligible(args.buf) then
+    -- Neovim records the attachment after firing LspAttach.
+    vim.schedule(function()
+      if vim.lsp.buf_is_attached(args.buf, client.id) then
+        if eligibility.is_eligible(args.buf) then
+          on_attach(args)
+        else
+          vim.lsp.buf_detach_client(args.buf, client.id)
+        end
+      end
+    end)
+    return
+  end
+  apply_maps(args.buf)
 end
 
 local function on_detach(args)
@@ -138,9 +267,11 @@ local function on_detach(args)
   if #others > 0 then
     return
   end
-  for _, map in ipairs(ATTACH_KEYMAPS) do
-    pcall(vim.keymap.del, map[4] or "n", map[1], { buffer = args.buf })
-  end
+  with_buffer_maps(args.buf, function(mode, map, existing)
+    if existing.buffer == 1 and existing.callback == map[2] then
+      vim.keymap.del(mode, map[1], { buffer = args.buf })
+    end
+  end)
 end
 
 ---Float title chunks (design 09, 3.8): `text` as the idle title of the
@@ -195,7 +326,7 @@ end
 ---activation for buffers that entered it.
 local function on_eligibility(args)
   local bufnr = args.data.bufnr
-  if not vim.api.nvim_buf_is_valid(bufnr) then
+  if not enabled or not vim.api.nvim_buf_is_valid(bufnr) then
     return
   end
   -- Events arrive after later changes; act on the current state.
