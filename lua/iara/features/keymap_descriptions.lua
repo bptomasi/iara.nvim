@@ -167,9 +167,8 @@ local DETAILS = {
   ["Previous PDF search match"] = "Repeats the last PDF search in reverse.",
   ["Clear PDF selection or search highlights"] = "Clears the selection or hides"
     .. " PDF search highlights.",
-  ["Scroll PDF"] = "Moves vertically through the document. With keyboard"
-    .. " scrolling, hold j or k for normal speed, or tap twice and hold"
-    .. " the second press for six lines per repeat.",
+  ["Scroll PDF"] = "Moves vertically through the document. Use j or k"
+    .. " to scroll one line per press or repeat.",
   ["Pan PDF horizontally"] = "Moves across the zoomed page in the current"
     .. " pane. Use it to reach content beyond either edge.",
   ["Zoom in PDF"] = "Magnifies the PDF in the current pane. Use h or l"

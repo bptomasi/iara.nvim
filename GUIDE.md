@@ -701,10 +701,7 @@ Press `Space ul` again to restart the enabled servers.
 Open a local PDF with `:IaraPDF path/to/file.pdf`, `:edit`, or by selecting
 it in Oil or the file picker. Graphical pages are centered in their split.
 Scroll continuously with the mouse wheel, `j`, `k`, `Ctrl-d`, or `Ctrl-u`.
-In the graphical viewer, tap `jj` or `kk` quickly and hold the second
-press to scroll six lines per repeat once the repeats start. Holding
-one key from the first press uses one line per repeat. The faster speed
-resets after a pause or direction change.
+In the graphical viewer, `j` and `k` scroll one line per press or repeat.
 Press `J` (`Shift-j`) or `]p` to jump to the next page and `K` (`Shift-k`)
 or `[p` to jump to the previous page. A count like `3J` skips three pages.
 Use `gg` and `G` to jump to either end and `q` to close the viewer.

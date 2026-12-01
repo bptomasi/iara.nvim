@@ -18,13 +18,6 @@ local CACHE_BYTES = 24 * 1024 * 1024
 local refresh
 local go
 local zoom_step = 25
-local double_tap_ns = 280 * 1e6
-local repeat_start_ns = 900 * 1e6
-local repeat_idle_ns = 250 * 1e6
-local tap_pause_ns = 130 * 1e6
-local tap_pause_margin_ns = 45 * 1e6
-local max_tap_pause_ns = 180 * 1e6
-local fast_scroll_rows = 6
 local views, pointer_views = {}, {}
 local pointer_listener
 local drag
@@ -1227,7 +1220,6 @@ end
 
 local function begin_selection(view, win, page, x, y, reveal)
   end_selection(view, win)
-  view.scroll_key = nil
   local selection
   selection = require("iara.features.pdf.selection").new(
     view.path,
@@ -1358,7 +1350,6 @@ local function press_bar(mouse, view)
 end
 
 local function wheel(view, win, axis, direction)
-  view.scroll_key = nil
   local amount = tonumber(vim.o.mousescroll:match(axis .. ":(%d+)")) or 3
   if axis == "hor" then
     if not view.panes[win] or not view.panes[win].bar then
@@ -1455,52 +1446,6 @@ local function bind_pan(view)
   end
 end
 
-local function scroll_key_phase(previous, gap)
-  if previous.phase == "first" then
-    if gap <= double_tap_ns then
-      previous.pair_gap = gap
-      return "pair"
-    end
-    return "normal"
-  end
-  if previous.phase == "pair" then
-    -- A held key can also produce a quick pair. A pause before the next
-    -- event distinguishes a tap followed by a new hold from steady repeats.
-    local pause = math.min(
-      max_tap_pause_ns,
-      math.max(tap_pause_ns, previous.pair_gap + tap_pause_margin_ns)
-    )
-    return gap >= pause and "fast" or "normal"
-  end
-  return previous.phase
-end
-
-local function scroll_key_rows(view, win, direction)
-  local count = vim.v.count
-  if count > 0 then
-    view.scroll_key = nil
-    return count
-  end
-
-  local now, previous = vim.uv.hrtime(), view.scroll_key
-  local gap = previous and now - previous.at
-  local repeating = previous
-    and (previous.phase == "fast" or previous.phase == "normal")
-  local timeout = repeating and repeat_idle_ns or repeat_start_ns
-  if
-    not previous
-    or previous.win ~= win
-    or previous.direction ~= direction
-    or gap > timeout
-  then
-    view.scroll_key =
-      { win = win, direction = direction, at = now, phase = "first" }
-    return 1
-  end
-  previous.phase, previous.at = scroll_key_phase(previous, gap), now
-  return previous.phase == "fast" and fast_scroll_rows or 1
-end
-
 local function bind_scroll_key(view, key, direction)
   local native = vim.keycode(direction > 0 and "<C-e>" or "<C-y>")
   vim.keymap.set("n", key, function()
@@ -1509,7 +1454,7 @@ local function bind_scroll_key(view, key, direction)
     if selection then
       return selection:vertical(direction)
     end
-    local rows = scroll_key_rows(view, win, direction)
+    local rows = vim.v.count1
     if view.virtual then
       scroll_virtual(view, win, rows * direction)
     else
@@ -1528,7 +1473,6 @@ local function virtual_keys(view)
   local function bind(key, step, by_height)
     table.insert(view.scroll_keys, key)
     vim.keymap.set("n", key, function()
-      view.scroll_key = nil
       local win = api.nvim_get_current_win()
       local selection = view.selections[win]
       if selection and (key == "<Up>" or key == "<Down>") then
@@ -1591,7 +1535,6 @@ local function zoom(view, change)
   if not view.graphical then
     return
   end
-  view.scroll_key = nil
   local pane = view.virtual and get_pane(view, api.nvim_get_current_win())
     or view
   local target = change and clamp_zoom(pane.zoom + change, view.virtual) or 100
@@ -1649,26 +1592,35 @@ local function current_page(view)
   return layout.page_at(pane.pages, topline(view, win))
 end
 
-go = function(view, target)
+go = function(view, target, direction)
   if not view.info then
     return
   end
-  view.scroll_key = nil
   view.detail_direction = nil
+  view.page_step = nil
   local page = math.min(math.max(target, 1), view.info.count)
   local win = api.nvim_get_current_win()
   local pane = window_layout(view, win)
   if pane and pane.pages then
     local row = pane.pages[page].row
+    if direction and topline(view, win) == row then
+      return
+    end
     if view.virtual then
       view.tops[win] = row
     else
       vim.fn.winrestview({ lnum = row, col = 0, topline = row })
     end
-    enqueue(view)
+    if direction then
+      mark_motion(view, win, direction)
+    else
+      enqueue(view)
+    end
+    return page, row
   elseif page ~= view.page and not view.graphical then
     view.page = page
     text_page(view)
+    return page
   end
 end
 
@@ -1820,7 +1772,6 @@ local function redraw_search(view)
 end
 
 local function display_search_match(view, win, page, mark)
-  view.scroll_key = nil
   view.detail_direction = nil
   view.search_target = { win = win, page = page, mark = mark }
   if not view.graphical then
@@ -1909,17 +1860,56 @@ local function bind_outline(view, map)
   })
 end
 
+local function page_step_pending(view, win, page, direction)
+  local step = view.page_step
+  if
+    not step
+    or step.win ~= win
+    or step.page ~= page
+    or step.direction ~= direction
+  then
+    return false
+  end
+  if not view.graphical then
+    return view.job ~= nil
+  end
+  if topline(view, win) ~= step.row then
+    return false
+  end
+  local picture = view.pictures[win] and view.pictures[win][page]
+  return view.presented[win] ~= step.row
+    or not picture
+    or not graphics.page_drawn(win, step.row, picture.image)
+end
+
+local function step_page(view, direction)
+  local win = api.nvim_get_current_win()
+  local current = current_page(view)
+  -- Keep one page in flight. Auto-repeat should never build up jumps that
+  -- replay after the key is released or cancel the page about to be shown.
+  if vim.v.count == 0 and page_step_pending(view, win, current, direction) then
+    return
+  end
+  local page, row = go(view, current + direction * vim.v.count1, direction)
+  if page then
+    view.page_step =
+      { win = win, page = page, row = row, direction = direction }
+  end
+end
+
 local function bind_page_steps(view, map)
-  local function next_page()
+  map("J", function()
+    step_page(view, 1)
+  end, "Next PDF page")
+  map("K", function()
+    step_page(view, -1)
+  end, "Previous PDF page")
+  map("]p", function()
     go(view, current_page(view) + vim.v.count1)
-  end
-  local function previous_page()
+  end, "Next PDF page")
+  map("[p", function()
     go(view, current_page(view) - vim.v.count1)
-  end
-  map("J", next_page, "Next PDF page")
-  map("]p", next_page, "Next PDF page")
-  map("K", previous_page, "Previous PDF page")
-  map("[p", previous_page, "Previous PDF page")
+  end, "Previous PDF page")
 end
 
 local function map_keys(view)
@@ -2180,7 +2170,6 @@ local function watch_buffer(view)
     group = view.group,
     buffer = view.buf,
     callback = function()
-      view.scroll_key = nil
       local win = vim.fn.win_findbuf(view.buf)[1]
       local pane = win and window_layout(view, win)
       if (view.virtual or view.cols) and pane and pane.pages then
@@ -2273,9 +2262,6 @@ local function watch(view)
   }, {
     group = view.group,
     callback = function(args)
-      if args.event == "WinEnter" then
-        view.scroll_key = nil
-      end
       if args.event == "WinClosed" then
         close_pane(view, tonumber(args.match))
       end

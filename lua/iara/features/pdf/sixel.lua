@@ -715,6 +715,15 @@ function M.ready(path, rect)
   return cache.ready(path, pixels(rect))
 end
 
+--- A cold viewport can leave the previous picture on the terminal.
+function M.page_drawn(win, top)
+  local frame = previous[win]
+  return frame
+    and frame.document == top
+    and not frame.waiting
+    and #frame.slices > 0
+end
+
 function M.warm_zoom(path, rect)
   local shape = pixels(rect)
   local cell = size().cell_height

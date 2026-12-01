@@ -137,6 +137,12 @@ local function update(picture, screens, layers, out)
     out[#out + 1] = erase_placement(picture, index)
   end
   picture.page, picture.parts, picture.revision = page, parts, revision
+  picture.drawn_top = #parts > 0 and screens[picture.win].top or nil
+end
+
+--- Whether the visible placements have been updated for this viewport.
+function M.page_drawn(picture, top)
+  return picture.drawn_top == top
 end
 
 function M.refresh()

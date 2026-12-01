@@ -456,6 +456,49 @@ page_steps["J and K jump to page starts and honor counts"] = function(virtual)
   wait_page_start(1)
 end
 
+graphical["repeated page keys wait for an uncached page"] = function()
+  child.lua([[
+    vim.env.IARA_TEST_PDF_STREAM_BATCH = "yes"
+    require("iara.features.pdf.graphics").virtual_scroll =
+      function() return true end
+  ]])
+  open()
+  wait_page_start(1)
+  local dir = vim.fs.dirname(file)
+  local renders = dir .. "/renders.log"
+  eq(
+    vim.wait(3000, function()
+      return #vim.fn.readfile(renders) > 1
+    end, 20),
+    true
+  )
+  child.type_keys("JJJJJJ")
+  helpers.write_file(dir .. "/release-2", "ready")
+  wait_page_start(2)
+  eq(vim.fn.readfile(renders), { "1 1", "2 3" })
+  child.type_keys("JJJJJJ")
+  helpers.write_file(dir .. "/release-3", "ready")
+  wait_page_start(3)
+end
+
+graphical["repeated K waits for the renderer to draw the page"] = function()
+  child.lua([[
+    local graphics = require("iara.features.pdf.graphics")
+    graphics.page_drawn = function() return _G.drawn end
+  ]])
+  open()
+  wait_page_start(1)
+  child.type_keys("G")
+  wait_page_start(3)
+  child.type_keys("KKKKKK")
+  wait_page_start(2)
+  child.type_keys("KKKKKK")
+  eq(child.lua_get("vim.w.iara_pdf_page"), " 2/3 ")
+  child.lua("_G.drawn = true")
+  child.type_keys("K")
+  wait_page_start(1)
+end
+
 graphical["reuses page one and batches adjacent pages while idle"] = function()
   child.lua(
     [[
@@ -893,7 +936,7 @@ T["retired PDF crops stay within the byte budget"] = function()
   eq(result, { 1, 16 * 1024 * 1024, 0, 1 })
 end
 
-graphical["quick pairs keep PDF scrolling fast until a pause"] = function()
+graphical["quick j and k pairs never accelerate"] = function()
   open()
   wait_drawings(function(items)
     return #items == 1
@@ -901,46 +944,25 @@ graphical["quick pairs keep PDF scrolling fast until a pause"] = function()
   child.type_keys("jj")
   eq(child.fn.line("w0"), 3)
   child.lua([[
-    vim.defer_fn(function() vim.api.nvim_input("j") end, 350)
+    vim.defer_fn(function() vim.api.nvim_input("j") end, 220)
   ]])
   wait_drawings(function()
-    return child.fn.line("w0") == 9
+    return child.fn.line("w0") == 4
   end)
   child.type_keys("j")
-  eq(child.fn.line("w0"), 15)
-  child.lua([[
-    vim.defer_fn(function() vim.api.nvim_input("j") end, 350)
-  ]])
-  wait_drawings(function()
-    return child.fn.line("w0") == 16
-  end)
+  eq(child.fn.line("w0"), 5)
   child.type_keys("kk")
-  eq(child.fn.line("w0"), 14)
+  eq(child.fn.line("w0"), 3)
   child.lua([[
-    vim.defer_fn(function() vim.api.nvim_input("k") end, 350)
+    vim.defer_fn(function() vim.api.nvim_input("k") end, 220)
   ]])
   wait_drawings(function()
-    return child.fn.line("w0") == 8
+    return child.fn.line("w0") == 2
   end)
   child.type_keys("k")
-  eq(child.fn.line("w0"), 2)
+  eq(child.fn.line("w0"), 1)
   child.type_keys("3j")
-  eq(child.fn.line("w0"), 5)
-end
-
-graphical["a slower double tap can still start fast PDF scrolling"] = function()
-  open()
-  wait_drawings(function(items)
-    return #items == 1
-  end)
-  child.type_keys("j")
-  child.lua([[
-    vim.defer_fn(function() vim.api.nvim_input("j") end, 220)
-    vim.defer_fn(function() vim.api.nvim_input("j") end, 420)
-  ]])
-  wait_drawings(function()
-    return child.fn.line("w0") == 9
-  end)
+  eq(child.fn.line("w0"), 4)
 end
 
 graphical["holding a PDF scroll key keeps the normal repeat step"] = function()
@@ -1267,7 +1289,9 @@ T["Kitty changes the placements around an overlapping window"] = function()
     end
     local picture = kitty.picture(png, win, buf,
       { x = 1, y = 0, width = 20, height = 9, preview = true })
+    assert(not kitty.page_drawn(picture, 1))
     local first = measure()
+    assert(kitty.page_drawn(picture, 1))
     local float = vim.api.nvim_open_win(vim.api.nvim_create_buf(false, true),
       false, { relative = "editor", row = 2, col = 4, width = 5, height = 3 })
     local partial, clipped = measure()
@@ -1675,7 +1699,7 @@ T["Sixel restores the PDF after a non-focusable menu closes"] = function()
   end
 end
 
-T["Sixel keeps the frame while the next page is pending"] = function()
+local function mock_pending_sixel_frame()
   child.lua([[
     local win = vim.api.nvim_get_current_win()
     local raster = { width = 40, height = 18,
@@ -1700,9 +1724,12 @@ T["Sixel keeps the frame while the next page is pending"] = function()
     }
     vim.api.nvim_ui_send = function() _G.frames = (_G.frames or 0) + 1 end
     vim.api.nvim_set_decoration_provider = function() end
+    local sixel = require("iara.features.pdf.sixel")
+    _G.page_drawn = function() return sixel.page_drawn(win, 1) end
     local function picture(path, y)
-      local rect = { x = 1, y = y, width = 4, height = 1 }
-      return require("iara.features.pdf.sixel").picture(path, win, 1, rect)
+      local rect = { x = 1, y = y, width = 4, height = 1,
+        topline = function() return 1 end }
+      return sixel.picture(path, win, 1, rect)
     end
     local before = picture("before", 0)
     vim.schedule(function()
@@ -1711,9 +1738,15 @@ T["Sixel keeps the frame while the next page is pending"] = function()
       picture("pending", 2)
     end)
   ]])
+end
+
+T["Sixel keeps the frame while the next page is pending"] = function()
+  mock_pending_sixel_frame()
   eq(child.lua_get("_G.frames"), 1)
+  eq(child.lua_get("_G.page_drawn()"), false)
   child.lua("_G.complete()")
   eq(child.lua_get("_G.frames"), 2)
+  eq(child.lua_get("_G.page_drawn()"), true)
 end
 
 local function mock_pending_replacement()

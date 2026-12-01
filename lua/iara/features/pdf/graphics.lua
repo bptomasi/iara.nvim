@@ -119,6 +119,14 @@ function M.ready(path, rect)
   return not sixel or sixel.ready(path, rect)
 end
 
+--- Whether the renderer has drawn this page at the requested viewport.
+function M.page_drawn(win, top, picture)
+  if sixel then
+    return sixel.page_drawn(win, top)
+  end
+  return not kitty or kitty.page_drawn(picture, top)
+end
+
 function M.warm_zoom(path, rect)
   if sixel then
     sixel.warm_zoom(path, rect)
