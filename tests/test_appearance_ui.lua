@@ -778,41 +778,53 @@ T["the wave redraws while Which-key waits for another key"] = function()
   )
 end
 
-T["Which-key runs leader shortcuts in Terminal-Normal mode"] = function()
-  local dir = pinned_plugin("folke/which-key.nvim")
-  start({ before = REAL_WHICH_KEY:format(dir) })
-  child:lua([[
-    vim.o.shell = "/bin/sh"
-    vim.keymap.set("n", "<leader>ff", function()
-      vim.g.ran = "terminal leader"
-    end, { desc = "Find files shortcut" })
-    require("iara.features.terminal").setup({})
-    require("iara.core.select").setup()
-    vim.cmd.terminal()
-    vim.cmd.startinsert()
-  ]])
+local TERMINAL_SHORTCUTS = [[
+vim.opt.runtimepath:prepend(%q)
+vim.opt.runtimepath:prepend(%q)
+vim.g.mapleader = " "
+vim.o.shell = "/bin/sh"
+require("iara.core.term_retention").setup({})
+require("iara.features.terminal").setup({})
+require("iara.features.search.keymaps").setup({})
+require("iara.core.select").setup()
+local spec = require("iara.plugins.which_key")
+spec.config(nil, spec.opts)
+]]
+
+T["leader opens real pickers from the Iara terminal panel"] = function()
+  local file = lua_file()
+  local target = "terminal-shortcut-target.txt"
+  helpers.write_file(vim.fs.joinpath(vim.fs.dirname(file), target), "test\n")
+  local which_key = pinned_plugin("folke/which-key.nvim")
+  local snacks = pinned_plugin("folke/snacks.nvim")
+  start({ file = file, before = TERMINAL_SHORTCUTS:format(which_key, snacks) })
+  wait_file_screen()
   local function in_mode(mode)
     return wait_for(function(c)
       return c:lua("return vim.api.nvim_get_mode().mode") == mode
     end)
   end
+  child:input("<F7>")
   eq(in_mode("t"), true)
-  child:input([[<C-\><C-n>]])
+  eq(
+    child:lua([[return require("iara.core.root").resolve(0).path]]),
+    vim.fs.dirname(file)
+  )
+  child:input("<F8>")
   eq(in_mode("nt"), true)
   child:input("<Space>")
   eq(has(child:wait_screen("Esc close"), "Esc close"), true)
   child:input("ff")
-  eq(
-    wait_for(function(c)
-      return c:lua([[return vim.g.ran == "terminal leader"]])
-    end),
-    true
-  )
+  local screen = child:wait_screen(target)
+  assert(has(screen, "Find files") and has(screen, target), screen)
+  child:input("<Esc>")
   eq(in_mode("nt"), true)
   child:input("<Space>tl")
   eq(has(child:wait_screen("choose"), "Terminal"), true)
   child:input("<Esc>")
   eq(in_mode("nt"), true)
+  child:input("i")
+  eq(in_mode("t"), true)
 end
 
 -- Defines the real :IaraFiles over the pinned snacks.nvim.

@@ -377,7 +377,6 @@ end
 ---@return IaraError|nil
 local function launch(record)
   local bufnr = vim.api.nvim_create_buf(false, false)
-  vim.b[bufnr].iara_context_root = record.root_path
   -- Owned before spawning, so even an instant successful exit is kept.
   retention.own(bufnr)
   local job, err = start_job(record, bufnr)
@@ -385,6 +384,9 @@ local function launch(record)
     wipe_buffers({ bufnr })
     return false, err
   end
+  -- BufFilePost can cache a root while jobstart is still naming the
+  -- buffer. Set the context after it has become a terminal.
+  vim.b[bufnr].iara_context_root = record.root_path
   vim.bo[bufnr].scrollback = M.LIMITS.scrollback
   record.bufnr = bufnr
   record.job = job

@@ -434,15 +434,16 @@ symlinks.
 | `Space ts` | | Main terminal at the side (right) |
 | `Space tv` | `:IaraTermPosition` | Move the panel to the next position |
 | | `:IaraTermPosition top` | Panel at a position (see below) |
-| | `:IaraTermExit` | Leave terminal input |
+| `F8` (terminal) | `:IaraTermExit` | Enter Terminal-Normal mode |
 | | `:IaraTermStop` | Stop this terminal's job |
 | | `:IaraTermRestart` | Restart this terminal |
 | | `:IaraTermDispose` | Remove this exited terminal |
 
-`Esc` and `Ctrl-c` go to the program; `Ctrl-\ Ctrl-n` leaves terminal
-input as in plain Neovim. In Terminal-Normal mode, editor mappings such
-as `Space ff` and `Space tl` work from the terminal buffer, and `i`
-resumes input to the running program. In Iara's terminal panels,
+`F8` or `Ctrl-\ Ctrl-n` enters Terminal-Normal mode. The mode in the
+status line changes from `TERMINAL` to `NORMAL`. Editor mappings such as
+`Space ff` and `Space tl` work from that buffer, and `i` resumes input
+to the program. `Esc` and `Ctrl-c` go to the program while it has input.
+In Iara's terminal panels,
 `Ctrl-h/j/k/l` move focus directly from terminal input. Moving into a
 live panel with those shortcuts resumes terminal input. With no window
 in that direction, the key goes to the running program.

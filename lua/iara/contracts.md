@@ -1368,6 +1368,8 @@ function M.show_side() end
 Commands: `:IaraTermToggle`, `:IaraTermFocus`, `:IaraTermNew`,
 `:IaraTermHere`, `:IaraTermSelect`, `:IaraTermExit`, `:IaraTermStop`,
 `:IaraTermRestart`, `:IaraTermDispose`, `:IaraTermPosition [side]`.
+`F8` in Terminal mode invokes `:IaraTermExit` unless overridden by
+`config.keymaps`. Terminal-Normal mode uses the editor's Normal mappings.
 The selector lists Iara sessions and other loaded terminal buffers in
 all tabs. A native terminal is focused in its existing window or shown
 in a new split if hidden, with its existing job.
@@ -1948,7 +1950,7 @@ including the draft and any response received while the panes were hidden.
   spacing and color; only the mode is a filled block; no caps or arrows
   (`CAP_LEFT`, `CAP_RIGHT`, `flat()`, the `...Cap` groups, and
   `vim.g.iara_ascii` were removed). A failing part shows "?". For a terminal
-  buffer (UX2) it shows instead
+  buffer (UX2) it shows the focused window's mode block and
   the clean title of `iara.features.terminal.title` in
   `IaraStatusTerminal` or `IaraStatusAgent`, the state in
   `IaraStatusRunning` or `IaraStatusExited`, `[safe]`, and the root

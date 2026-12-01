@@ -123,7 +123,7 @@ T["a shell window's status line has a clean name, no term://"] = function()
   ]])
   eq(text:find("term://", 1, true), nil)
   eq(text:find("[-]", 1, true), nil)
-  match(text, "^ Terminal · sh  running")
+  match(text, " Terminal · sh  running")
   match(text, vim.pesc(project.label) .. " $")
   match(run("return statusline.render()"), "IaraStatusTerminal")
 end
@@ -135,7 +135,7 @@ T["an agent window's status line names the agent"] = function()
     return status_text(vim.api.nvim_get_current_win())
   ]])
   eq(text:find("term://", 1, true), nil)
-  match(text, "^ Claude Code  running")
+  match(text, " Claude Code  running")
   match(text, vim.pesc(project.label))
   match(run("return statusline.render()"), "IaraStatusAgent")
 end
@@ -167,8 +167,8 @@ T["extra shells and native terminals are named cleanly"] = function()
     vim.cmd.terminal()
     return { shell = shell, native = status_text(0) }
   ]])
-  match(state.shell, "^ Terminal 2 · sh  running")
-  match(state.native, "^ Terminal · sh  running")
+  match(state.shell, " Terminal 2 · sh  running")
+  match(state.native, " Terminal · sh  running")
   eq(state.native:find("term://", 1, true), nil)
 end
 

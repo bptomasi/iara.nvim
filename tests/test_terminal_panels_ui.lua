@@ -161,7 +161,7 @@ T["shell at the bottom and Claude at the right, clean status"] = function()
   eq(vim.fn.strcharpart(lines[2], WIDTH - 48, 16), "Fake Claude Code")
 end
 
-T["the shell status line names the terminal"] = function()
+T["the shell status line shows the input and Normal modes"] = function()
   child:input("<F7>")
   wait_mode("t")
   local screen = settled({ "$ ", "Terminal · sh  running" })
@@ -169,6 +169,14 @@ T["the shell status line names the terminal"] = function()
   eq(screen:find("term://", 1, true), nil)
   eq(screen:find("[-]", 1, true), nil)
   expect_has(status_row(screen), " Terminal · sh  running")
+  expect_has(status_row(screen), " TERMINAL ")
+  child:input("<F8>")
+  wait_mode("nt")
+  screen = settled({ " NORMAL ", " Terminal · sh  running" })
+  expect_has(status_row(screen), " NORMAL ")
+  child:input("i")
+  wait_mode("t")
+  expect_has(status_row(settled({ " TERMINAL " })), " TERMINAL ")
 end
 
 T["Claude in a centered float with a straight titled border"] = function()

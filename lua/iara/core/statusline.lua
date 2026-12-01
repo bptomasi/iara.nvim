@@ -126,10 +126,6 @@ local function drawn_window()
   return vim.api.nvim_get_current_win()
 end
 
-local function drawn_buffer()
-  return vim.api.nvim_win_get_buf(drawn_window())
-end
-
 ---Root part, only for buffers that name a file or carry an owner's
 ---context root: resolving a fresh unnamed buffer would cache its root
 ---before an owner (terminal, picker) sets `iara_context_root`.
@@ -216,9 +212,17 @@ local function root_segment(bufnr)
   return colored("IaraStatusRoot", text)
 end
 
----Terminal windows: name, job state, project, and safe mode.
+---Mode block of the current mode: its label with one space of padding
+---on the mode's fill, flush with the left edge.
+local function mode_block()
+  local mode = vim.api.nvim_get_mode().mode
+  local entry = M.MODES[mode:sub(1, 1)] or M.MODES.n
+  return colored("IaraStatusMode" .. entry[2], " " .. entry[1] .. " ")
+end
+
+---Terminal windows: mode when focused, name, job state, and project.
 ---@param description IaraTerminalDescription
-local function render_terminal(bufnr, description)
+local function render_terminal(bufnr, description, focused)
   local agent = description.kind == "agent"
   local name = agent and "IaraStatusAgent" or "IaraStatusTerminal"
   local exited = description.state ~= "running"
@@ -226,17 +230,12 @@ local function render_terminal(bufnr, description)
   local left = colored(name, literal(" " .. description.title .. " "))
     .. " "
     .. colored(state, literal(description.state))
+  if focused then
+    left = mode_block() .. " " .. left
+  end
   local right = join({ { "IaraStatusSafe", safe_text() } })
   local root = root_segment(bufnr)
   return left .. "%=" .. right .. (right ~= "" and " " or "") .. root
-end
-
----Mode block of the current mode: its label with one space of padding
----on the mode's fill, flush with the left edge.
-local function mode_block()
-  local mode = vim.api.nvim_get_mode().mode
-  local entry = M.MODES[mode:sub(1, 1)] or M.MODES.n
-  return colored("IaraStatusMode" .. entry[2], " " .. entry[1] .. " ")
 end
 
 ---Filetypes of the Snacks picker windows that take focus.
@@ -437,10 +436,15 @@ end
 ---Statusline text for the window being drawn.
 ---@return string
 function M.render()
-  local bufnr = drawn_buffer()
+  local win = drawn_window()
+  local bufnr = vim.api.nvim_win_get_buf(win)
   local description = M.terminal_of(bufnr)
   if description then
-    return render_terminal(bufnr, description)
+    return render_terminal(
+      bufnr,
+      description,
+      win == vim.api.nvim_get_current_win()
+    )
   end
   local git = M.git_text(bufnr)
   local left = mode_block() .. " " .. file_segment(bufnr)

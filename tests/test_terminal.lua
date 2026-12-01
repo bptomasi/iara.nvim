@@ -337,7 +337,7 @@ T["terminal input has no leader mappings"] = function()
     table.sort(lhs)
     return lhs
   ]])
-  eq(maps, { "<c-h>", "<c-j>", "<c-k>", "<c-l>", "<f7>" })
+  eq(maps, { "<c-h>", "<c-j>", "<c-k>", "<c-l>", "<f7>", "<f8>" })
 end
 
 T["entering a hidden terminal buffer does not start input"] = function()
@@ -524,6 +524,7 @@ T["personal keymaps replace or remove the defaults"] = function()
   start_with_keymaps({
     ["n <F7>"] = false,
     ["t <F7>"] = false,
+    ["t <F8>"] = false,
     ["t <C-h>"] = false,
   })
   run("edit(...)", helpers.temp_dir())
@@ -533,12 +534,14 @@ T["personal keymaps replace or remove the defaults"] = function()
       normal = vim.fn.maparg("<F7>", "n"),
       leader = vim.fn.maparg("<leader>tt", "n", false, true).desc,
       f7 = vim.fn.maparg("<F7>", "t"),
+      f8 = vim.fn.maparg("<F8>", "t"),
       left = vim.fn.maparg("<C-h>", "t"),
     }
   ]])
   eq(state.normal, "")
   eq(state.leader, "Toggle main terminal")
   eq(state.f7, "")
+  eq(state.f8, "")
   eq(state.left, "")
 end
 
