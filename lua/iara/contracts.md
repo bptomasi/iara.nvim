@@ -1374,8 +1374,8 @@ Commands: `:IaraTermToggle`, `:IaraTermFocus`, `:IaraTermNew`, `:IaraTermSplit`,
 Iara opens and focuses terminals in Normal mode, with the editor's
 Normal mappings. `i` enters Terminal mode and `Esc` or `Ctrl-\ Ctrl-n`
 returns to Normal mode. `Ctrl-d` sends EOF from both modes. Directional
-mappings leave input when moving focus. `Space ts` positions the Normal
-cursor near the shell prompt once output arrives.
+mappings leave input when moving focus. `Space ts` and `Space t-`
+position the Normal cursor near the shell prompt once output arrives.
 The selector lists Iara sessions and other loaded terminal buffers in
 all tabs. A native terminal is focused in its existing window or shown
 in a new split if hidden, with its existing job.

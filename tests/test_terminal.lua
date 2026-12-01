@@ -644,7 +644,12 @@ T["Space ts shows the main terminal at the right"] = function()
   eq(run("return registry.get(...).role", state.id), "main")
 end
 
-T["Space ts puts the Normal cursor at a delayed shell prompt"] = function()
+local prompt_cursor = MiniTest.new_set({
+  parametrize = { { " ts" }, { " t-" } },
+})
+T["terminal prompt cursor"] = prompt_cursor
+
+prompt_cursor["moves to the end of a delayed shell prompt"] = function(keys)
   local dir = helpers.temp_dir()
   local shell = dir .. "/prompt.sh"
   local prompt = "delayed prompt %"
@@ -657,13 +662,22 @@ exec cat
 ]]
   )
   assert(vim.uv.fs_chmod(shell, 493))
-  run("local shell, dir = ...; vim.o.shell = shell; edit(dir)", shell, dir)
-  child.type_keys(" ts")
+  run("edit(...)", dir)
+  if keys == " t-" then
+    child.type_keys(" ts")
+    eq(wait_mode("nt"), "nt")
+  end
+  run("vim.o.shell = ...", shell)
+  child.type_keys(keys)
   eq(wait_mode("nt"), "nt")
   local bufnr = child.api.nvim_get_current_buf()
   match(run("return wait_text(..., 'delayed prompt')", bufnr), "delayed prompt")
-  local column = child.api.nvim_win_get_cursor(0)[2]
-  eq(column >= #prompt - 1, true)
+  eq(
+    vim.wait(1000, function()
+      return child.api.nvim_win_get_cursor(0)[2] >= #prompt - 1
+    end, 20),
+    true
+  )
   eq(mode(), "nt")
 end
 

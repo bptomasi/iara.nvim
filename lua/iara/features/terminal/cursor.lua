@@ -14,7 +14,7 @@ local function last_text(bufnr, height)
   end
 end
 
----On a newly shown side panel, wait for the first output if necessary.
+---On a newly shown terminal, wait for the first output if necessary.
 ---Leave the cursor alone once the user moves it or leaves Normal mode.
 ---@param win integer The focused terminal window.
 function M.place(win)

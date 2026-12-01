@@ -191,6 +191,7 @@ function M.split_below()
   end
   split_sessions[record.id] = true
   panel.show_split(win, record.bufnr)
+  require("iara.features.terminal.cursor").place(win)
 end
 
 ---Directory of a named local file buffer, which may be modified.
