@@ -429,6 +429,7 @@ symlinks.
 | `Space tt` | | Toggle main terminal |
 | | `:IaraTermFocus` | Show and focus it, never hide |
 | `Space tn` | `:IaraTermNew` | New terminal at the project root |
+| `Space t-` | `:IaraTermSplit` | New terminal in a split below |
 | `Space tl` | `:IaraTermSelect` | Choose a terminal of any project |
 | `Space t.` | `:IaraTermHere` | New terminal in the file directory |
 | `Space ts` | | Main terminal at the side (right) |
@@ -448,14 +449,19 @@ In Iara's terminal panels,
 live panel with those shortcuts resumes terminal input. With no window
 in that direction, the key goes to the running program.
 
-Shells share one panel and agent sessions share another, so a shell at
-the bottom and Claude Code at the right can be visible together. Each
+By default shells share one panel and agent sessions share another, so a
+shell at the bottom and Claude Code at the right can be visible together. Each
 panel opens at `bottom`, `top`, `left`, `right` (full width or height
 of the tab), or `float` (centered, with a straight border and the
 terminal's name as title). `Space tv` and `:IaraTermPosition` without
 an argument cycle bottom, right, top, left, float. Moving keeps the
 running shell, each position remembers the size you leave it at, and a
 panel shown in another tab moves there instead of being duplicated.
+
+`Space t-` opens a new shell below the focused terminal. A floating
+Iara terminal docks at the bottom first. Both sessions stay visible,
+and `Ctrl-j` and `Ctrl-k` move between them. `F7` hides the focused
+independent split, keeping its session available in `Space tl`.
 
 The status line of a terminal shows a clean name, such as
 `Terminal · zsh`, `Terminal 2 · zsh in src`, or `Claude Code`, with

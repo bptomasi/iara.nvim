@@ -3,8 +3,8 @@
 ---
 --- Every action resolves the project of the invoking buffer when it
 --- starts. Records and processes belong to the registry (T2); windows
---- belong to `panel`: shells show in the shell panel, agent sessions in
---- the agent panel, each at its own position (UX2). Hiding never
+--- belong to `panel`: shells can share a panel or show in independent
+--- splits, and agents use their own panel (UX2). Hiding never
 --- stops a job, and no action restarts one silently. Explicit show and
 --- focus, including directional shortcuts, enter terminal input.
 --- Ordinary buffer entry leaves the user in control of the mode.
@@ -29,6 +29,9 @@ local configured = false
 
 ---Close and dispose shells when they exit (`features.terminal`).
 local close_on_exit = true
+
+---Sessions opened in an independent split keep that layout when hidden.
+local split_sessions = {}
 
 ---Increments on every action, so a deferred choice from an older action
 ---never takes focus.
@@ -70,7 +73,7 @@ end
 ---Directional navigation focused an open panel. Resume its running job.
 function M.resume_panel_input()
   local win = vim.api.nvim_get_current_win()
-  if win ~= shell_panel:window() and win ~= panel.agent:window() then
+  if not panel.is_split(win) and not panel.containing(win) then
     return
   end
   local bufnr = vim.api.nvim_win_get_buf(win)
@@ -135,7 +138,12 @@ end
 ---focused agent panel, F7 hides that panel instead.
 function M.toggle_main()
   next_action()
-  if panel.agent:window() == vim.api.nvim_get_current_win() then
+  local current = vim.api.nvim_get_current_win()
+  if panel.is_split(current) then
+    panel.hide_split(current)
+    return
+  end
+  if panel.agent:window() == current then
     panel.agent:hide()
     return
   end
@@ -167,6 +175,63 @@ function M.new()
   if record then
     present(record)
   end
+end
+
+local function split_anchor()
+  local current = vim.api.nvim_get_current_win()
+  local win = vim.bo.buftype == "terminal" and current
+    or shell_panel:window()
+    or current
+  if vim.api.nvim_win_get_config(win).relative == "" then
+    return win
+  end
+  local owner = panel.containing(win)
+  if owner then
+    owner:set_position("bottom")
+    if vim.api.nvim_win_get_config(win).relative == "" then
+      return win
+    end
+  end
+  for _, candidate in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+    if vim.api.nvim_win_get_config(candidate).relative == "" then
+      return candidate
+    end
+  end
+end
+
+local function open_split()
+  local ok, win = pcall(function()
+    return panel.open_split(assert(split_anchor(), "no docked window"))
+  end)
+  if not ok then
+    notify("cannot split the terminal: " .. tostring(win))
+    return nil
+  end
+  return win
+end
+
+local function show_split(win, record)
+  panel.show_split(win, record.bufnr)
+  if record.status == "running" then
+    enter_input(win, record.bufnr)
+  end
+end
+
+---Space t-: start a shell below a terminal or the editing window.
+function M.split_below()
+  next_action()
+  local project = root.resolve(0)
+  local win = open_split()
+  if not win then
+    return
+  end
+  local record = create({ root = project, role = "shell" })
+  if not record then
+    panel.hide_split(win)
+    return
+  end
+  split_sessions[record.id] = true
+  show_split(win, record)
 end
 
 ---Directory of a named local file buffer, which may be modified.
@@ -261,6 +326,23 @@ local function native_window(bufnr)
   return other
 end
 
+local function terminal_split(bufnr)
+  for _, win in ipairs(vim.fn.win_findbuf(bufnr)) do
+    if panel.is_split(win) then
+      return win
+    end
+  end
+end
+
+local function present_split(record, win)
+  win = win or terminal_split(record.bufnr) or open_split()
+  if win then
+    show_split(win, record)
+    return true
+  end
+  return false
+end
+
 local function show_native(bufnr)
   local ok, win = pcall(function()
     local existing = native_window(bufnr)
@@ -286,6 +368,9 @@ local function show_choice(choice, generation)
   if choice.id then
     local record = registry.get(choice.id)
     if record and record.bufnr and is_terminal(record.bufnr) then
+      if split_sessions[record.id] then
+        return present_split(record)
+      end
       return present(record)
     end
   elseif is_terminal(choice.bufnr) then
@@ -332,6 +417,9 @@ function M.show(id, opts)
   if not record or not record.bufnr then
     return false
   end
+  if split_sessions[id] then
+    return present_split(record)
+  end
   return present(record, opts and opts.position)
 end
 
@@ -350,6 +438,10 @@ function M.close(id, generation)
   end
   if record.bufnr then
     panel.for_role(record.role):close_buffer(record.bufnr)
+    local win = terminal_split(record.bufnr)
+    if win then
+      panel.hide_split(win)
+    end
   end
   return (registry.dispose(id))
 end
@@ -419,15 +511,22 @@ local function on_target(action)
 end
 
 local function restart(record)
+  local win = record.bufnr and terminal_split(record.bufnr)
   local restarted, err = registry.restart(record.id)
   if not restarted then
     notify(err.message)
     return
   end
+  if split_sessions[record.id] then
+    return present_split(restarted, win)
+  end
   present(restarted)
 end
 
 local function dispose(record)
+  if split_sessions[record.id] and M.close(record.id) then
+    return
+  end
   local ok, err = registry.dispose(record.id)
   if not ok then
     notify(err.message .. "; stop it first", vim.log.levels.WARN)
@@ -442,6 +541,7 @@ local COMMANDS = {
   IaraTermToggle = { M.toggle_main, "Toggle the main terminal" },
   IaraTermFocus = { M.focus_main, "Show and focus the main terminal" },
   IaraTermNew = { M.new, "New terminal at the project root" },
+  IaraTermSplit = { M.split_below, "New terminal in a split below" },
   IaraTermHere = { M.new_here, "New terminal in the file directory" },
   IaraTermSelect = { M.select, "Choose a terminal of any project" },
   IaraTermExit = { M.exit_input, "Leave terminal input mode" },
@@ -477,6 +577,10 @@ local SHELL_ROLES = { main = true, shell = true }
 
 local function on_terminal_changed(args)
   local data = args.data
+  if data.status == "disposed" then
+    split_sessions[data.id] = nil
+    return
+  end
   local record = registry.get(data.id)
   if not record then
     return

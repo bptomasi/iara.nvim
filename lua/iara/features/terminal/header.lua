@@ -67,6 +67,7 @@ M.FALLBACK_LINKS = {
 M.HINTS = {
   terminal = {
     { lhs = "<F7>", key = "F7", text = "hide" },
+    { lhs = "<leader>t-", key = "<leader>t-", text = "split" },
     { lhs = "<leader>tn", key = "<leader>tn", text = "new" },
     { key = "^\\^n", text = "normal" },
   },

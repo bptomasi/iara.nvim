@@ -137,6 +137,84 @@ T["F7 in terminal input hides the panel and keeps the job"] = function()
   eq(state.current, editor)
 end
 
+local function open_right_stack()
+  run("edit(...)", helpers.temp_dir())
+  run("terminal.show_side()")
+  eq(wait_mode("t"), "t")
+  local upper = child.api.nvim_get_current_win()
+  child.type_keys("<F8>", " t-")
+  eq(wait_mode("t"), "t")
+  return upper, child.api.nvim_get_current_win()
+end
+
+T["Space t- stacks two running terminals in the right column"] = function()
+  local upper, lower = open_right_stack()
+  local upper_pos = child.api.nvim_win_get_position(upper)
+  local lower_pos = child.api.nvim_win_get_position(lower)
+  eq(upper_pos[2], lower_pos[2])
+  eq(upper_pos[1] < lower_pos[1], true)
+  eq(child.api.nvim_win_get_width(lower), child.api.nvim_win_get_width(upper))
+  eq(run("return #panel_windows()"), 2)
+  local jobs = run([[
+    local sessions = registry.list()
+    return { sessions[1].job, sessions[2].job,
+      alive(sessions[1]), alive(sessions[2]) }
+  ]])
+  eq(jobs[1] ~= jobs[2], true)
+  eq(jobs[3] and jobs[4], true)
+  child.type_keys("<C-k>")
+  eq(child.api.nvim_get_current_win(), upper)
+  child.type_keys("<C-j>")
+  eq(child.api.nvim_get_current_win(), lower)
+  eq(mode(), "t")
+end
+
+T["a hidden split reopens with the same job and closes on exit"] = function()
+  local upper, lower = open_right_stack()
+  local session = run("return registry.list()[2]")
+  child.type_keys("<F7>")
+  eq(child.api.nvim_win_is_valid(lower), false)
+  eq(run("return alive(registry.list()[2])"), true)
+  if mode() == "t" then
+    child.type_keys("<F8>")
+  end
+  run([[require("iara.core.select").setup()]])
+  child.type_keys(" tl", "2")
+  eq(wait_mode("t"), "t")
+  eq(child.api.nvim_get_current_buf(), session.bufnr)
+  eq(child.bo.channel, session.job)
+  eq(run("return #panel_windows()"), 2)
+  local after = run([[
+    local session = registry.list()[2]
+    vim.fn.chansend(session.job, "exit\n")
+    vim.wait(10000, function() return not registry.get(session.id) end, 20)
+    return { panels = panel_windows(), upper_alive = alive(registry.list()[1]) }
+  ]])
+  eq(#after.panels, 1)
+  eq(after.panels[1].win, upper)
+  eq(after.upper_alive, true)
+end
+
+T["splitting docks a float and restart keeps the split"] = function()
+  run("edit(...)", helpers.temp_dir())
+  run([[terminal.set_position("float"); terminal.toggle_main()]])
+  eq(wait_mode("t"), "t")
+  local upper = child.api.nvim_get_current_win()
+  child.type_keys("<F8>", ":IaraTermSplit<CR>")
+  eq(wait_mode("t"), "t")
+  eq(child.api.nvim_win_get_config(upper).relative, "")
+  local lower = child.api.nvim_get_current_win()
+  local original = run("return registry.list()[2]")
+  child.type_keys("<F8>", ":IaraTermRestart<CR>")
+  eq(wait_mode("t"), "t")
+  eq(child.api.nvim_get_current_win(), lower)
+  eq(run("return #panel_windows()"), 2)
+  local current = run("return registry.list()[2]")
+  eq(current.id, original.id)
+  eq(current.generation, original.generation + 1)
+  eq(child.api.nvim_get_current_buf(), current.bufnr)
+end
+
 local navigation = MiniTest.new_set({
   parametrize = {
     { "right", "<C-h>" },

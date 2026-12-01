@@ -1338,6 +1338,8 @@ function M.focus_main() end
 function M.new() end
 function M.new_here() end
 function M.select() end
+---Space t-: a new shell in an independent split below the terminal.
+function M.split_below() end
 ---:IaraTermExit, leave terminal input mode.
 function M.exit_input() end
 ---Show and focus a registry record in the panel of its role (used by
@@ -1365,7 +1367,7 @@ function M.toggle_position() end
 function M.show_side() end
 ```
 
-Commands: `:IaraTermToggle`, `:IaraTermFocus`, `:IaraTermNew`,
+Commands: `:IaraTermToggle`, `:IaraTermFocus`, `:IaraTermNew`, `:IaraTermSplit`,
 `:IaraTermHere`, `:IaraTermSelect`, `:IaraTermExit`, `:IaraTermStop`,
 `:IaraTermRestart`, `:IaraTermDispose`, `:IaraTermPosition [side]`.
 `F8` in Terminal mode invokes `:IaraTermExit` unless overridden by
@@ -1378,6 +1380,10 @@ moves the caller's main terminal into the panel; F7 in a focused agent
 panel hides that panel. Since UX2 there are two panels per session
 (10.3): shells (roles main and shell) in the shell panel, agent
 sessions in the agent panel, each with its own position and sizes.
+`Space t-` opens an additional shell below the focused terminal. A
+floating Iara terminal docks at the bottom before splitting. F7 hides
+the independent split and `Space tl` reopens or focuses it in a split.
+Restart keeps its window and close-on-exit closes only its own view.
 
 Settings `features.terminal`: `position` (an `IaraPanelPosition`,
 default "bottom") and `close_on_exit` (default true). With `close_on_exit`, a
@@ -1403,6 +1409,11 @@ function M.next_position(side) end
 ---Label provider of panel headers (the terminal feature sets
 ---`title.title`).
 function M.set_title_provider(provider) end
+---Open, show, test, and hide an independent horizontal terminal split.
+function M.open_split(anchor) end -- integer win, without taking focus
+function M.show_split(win, bufnr) end -- takes focus
+function M.is_split(win) end -- boolean
+function M.hide_split(win) end -- keeps the job
 
 -- IaraPanel methods; window and buffer refer to the current tab.
 function Panel:window() end -- integer|nil

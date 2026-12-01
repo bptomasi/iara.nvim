@@ -228,6 +228,8 @@ T["the tab line names a terminal tab cleanly"] = function()
 end
 
 T["a docked shell has a header with name, directory, state, keys"] = function()
+  -- Leave room for the temporary project path and every shortcut.
+  child:resize(160, HEIGHT)
   child:input("<F7>")
   wait_mode("t")
   local screen = settled({ "▎", "● running", "F7 hide" })
@@ -239,7 +241,7 @@ T["a docked shell has a header with name, directory, state, keys"] = function()
   expect_has(line, "  ● running")
   expect_has(line, "  " .. vim.fn.fnamemodify(project, ":~") .. "  ")
   -- Hints sit at the right edge, keys as typed with Space shown as ␣.
-  eq(vim.endswith(line, "F7 hide  ␣tn new  ^\\^n normal "), true)
+  eq(vim.endswith(line, "F7 hide  ␣t- split  ␣tn new  ^\\^n normal "), true)
 end
 
 T["panels sit on the mantle surface, the editor on base"] = function()
@@ -415,9 +417,9 @@ T["narrow headers drop the directory, then hints from the end"] = function()
   ]])
   local wide, mid, narrow, tiny = unpack(texts)
   expect_has(wide[1], "  /srv/project  ● running")
-  eq(wide[2], "F7 hide  ␣tn new  ^\\^n normal ")
+  eq(wide[2], "F7 hide  ␣t- split  ␣tn new  ^\\^n normal ")
   eq(mid[1]:find("/srv/project", 1, true), nil)
-  eq(mid[2], "F7 hide  ␣tn new  ^\\^n normal ")
+  eq(mid[2], "F7 hide  ␣t- split  ␣tn new ")
   eq(narrow[2], "F7 hide ")
   expect_has(tiny[1], "● running")
   eq(tiny[2], "")

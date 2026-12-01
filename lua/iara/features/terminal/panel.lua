@@ -53,6 +53,7 @@ local SPLITS = { bottom = "below", top = "above", left = "left" }
 SPLITS.right = "right"
 
 local VERTICAL = { left = true, right = true }
+local SPLIT_BUFFER = "iara_terminal_split_buffer"
 
 ---@class IaraPanel
 ---@field name string "shell" or "agent".
@@ -208,18 +209,24 @@ local function is_last_split(win)
   return not is_floating(win) and split_count(tabpage) <= 1
 end
 
----Take the panel window away without touching its buffer. The last
----window of a tab is kept and shows an editing buffer instead.
-function Panel:release(win)
-  self.win = nil
+---Leave a terminal buffer without closing the last split in a tab.
+local function close_window(win)
   if is_last_split(win) then
     header().clear(win)
     vim.api.nvim_win_set_buf(win, replacement_buffer())
     return
   end
-  self:remember_size(win)
   -- `force` hides the buffer even with 'nohidden'; it never deletes it.
   vim.api.nvim_win_close(win, true)
+end
+
+---Take the panel window away without touching its buffer.
+function Panel:release(win)
+  self.win = nil
+  if not is_last_split(win) then
+    self:remember_size(win)
+  end
+  close_window(win)
 end
 
 ---Whether `win` is the window of any panel.
@@ -256,6 +263,50 @@ local function set_window_options(win)
   wo.relativenumber = false
   wo.signcolumn = "no"
   wo.foldcolumn = "0"
+end
+
+---Open a horizontal split directly below `anchor` without taking focus.
+---@param anchor integer A docked window in the current tab.
+---@return integer win
+function M.open_split(anchor)
+  local height = vim.api.nvim_win_get_height(anchor)
+  local scratch = vim.api.nvim_create_buf(false, true)
+  vim.bo[scratch].bufhidden = "wipe"
+  local ok, win = pcall(vim.api.nvim_open_win, scratch, false, {
+    split = "below",
+    win = anchor,
+    height = math.max(1, math.floor((height - 1) / 2)),
+  })
+  if not ok then
+    vim.api.nvim_buf_delete(scratch, { force = true })
+    error(win, 0)
+  end
+  return win
+end
+
+---Show an independent terminal split and focus its buffer.
+---@param win integer
+---@param bufnr integer
+function M.show_split(win, bufnr)
+  vim.api.nvim_win_set_buf(win, bufnr)
+  vim.w[win][SPLIT_BUFFER] = bufnr
+  set_window_options(win)
+  header().decorate(win)
+  vim.api.nvim_set_current_win(win)
+end
+
+---Whether `win` still shows the session it was opened as a split for.
+---@param win integer
+---@return boolean
+function M.is_split(win)
+  return vim.w[win][SPLIT_BUFFER] == vim.api.nvim_win_get_buf(win)
+end
+
+---Hide an independent terminal split without stopping its job.
+---@param win integer
+function M.hide_split(win)
+  vim.w[win][SPLIT_BUFFER] = nil
+  close_window(win)
 end
 
 function Panel:open_window(bufnr)

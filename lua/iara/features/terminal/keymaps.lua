@@ -36,6 +36,12 @@ M.GLOBAL = {
   },
   {
     mode = "n",
+    lhs = "<leader>t-",
+    action = "split_below",
+    desc = "New terminal in a split below",
+  },
+  {
+    mode = "n",
     lhs = "<leader>tl",
     action = "select",
     desc = "List terminals of all projects",
