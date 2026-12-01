@@ -18,7 +18,7 @@ M.COMMAND = "IaraMarkdownToggle"
 M.DESC = "Markdown render toggle"
 
 ---Modes that render; Insert mode shows raw text (see above).
-M.RENDER_MODES = { "n", "c", "t" }
+M.RENDER_MODES = { "n", "c", "t", "nt", "ntT" }
 
 local MIB = 1048576
 

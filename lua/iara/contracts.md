@@ -929,9 +929,10 @@ Snacks pickers (D4's key search) present locations the same way.
 ---Show the location in the current window after an optional window
 ---command ("split", "vsplit", "tabnew"), recording the jump; with a
 ---`row`, place the cursor there (line clamped to the buffer).
+---Neovim handles swapfile choices. Canceling closes a newly made split.
 ---@param location IaraPickerLocation
 ---@param command string?
----@return integer bufnr
+---@return integer|nil bufnr Nil when opening was canceled.
 function M.jump(location, command) end
 
 ---(R2-B) Byte column of `location` (or of `col` on its line) in the
@@ -1371,8 +1372,10 @@ Commands: `:IaraTermToggle`, `:IaraTermFocus`, `:IaraTermNew`, `:IaraTermSplit`,
 `:IaraTermHere`, `:IaraTermSelect`, `:IaraTermExit`, `:IaraTermStop`,
 `:IaraTermRestart`, `:IaraTermDispose`, `:IaraTermPosition [side]`.
 Iara opens and focuses terminals in Normal mode, with the editor's
-Normal mappings. `i` enters Terminal mode and `Ctrl-\ Ctrl-n` returns
-to Normal mode. Directional mappings leave input when moving focus.
+Normal mappings. `i` enters Terminal mode and `Esc` or `Ctrl-\ Ctrl-n`
+returns to Normal mode. `Ctrl-d` sends EOF from both modes. Directional
+mappings leave input when moving focus. `Space ts` positions the Normal
+cursor near the shell prompt once output arrives.
 The selector lists Iara sessions and other loaded terminal buffers in
 all tabs. A native terminal is focused in its existing window or shown
 in a new split if hidden, with its existing job.
@@ -2374,7 +2377,7 @@ including the draft and any response received while the panes were hidden.
   `setup()` (from the spec's `config`) runs the plugin's setup with
   `options()`, defines `:IaraMarkdownToggle` (`COMMAND`), and follows
   `IaraEligibilityChanged`, `BufWinEnter`, and `BufWipeout`.
-  `options()`: Normal, Command-line, and Terminal mode render
+  `options()`: Normal, Command-line, Terminal, and Terminal-Normal render
   (`RENDER_MODES`; Insert mode shows raw text), the cursor's line is
   raw (anti-conceal, 'concealcursor' ""), file buffers and saved Ask AI
   answers (`saved-answer.md` in a read-only scratch buffer) attach,

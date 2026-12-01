@@ -163,6 +163,38 @@ T["rendering"]["draws headings, tables, tasks, and callouts"] = function()
   eq(child.wo.concealcursor, "")
 end
 
+T["rendering"]["stays rendered beside a terminal in either mode"] = function()
+  open(NOTE)
+  go(3)
+  marks()
+  local note_win = child.api.nvim_get_current_win()
+  child.lua([[
+    vim.o.shell = "/bin/sh"
+    vim.cmd("rightbelow vnew")
+    vim.cmd.terminal()
+  ]])
+  local function rendered_in(mode)
+    local code = [[(function()
+      vim.cmd.redraw()
+      local win = %d
+      local ns = vim.api.nvim_get_namespaces()["render-markdown.nvim"]
+      local buf = vim.api.nvim_win_get_buf(win)
+      return vim.fn.mode(1) == %q and vim.wo[win].conceallevel == 3
+        and #vim.api.nvim_buf_get_extmarks(buf, ns, 0, -1, {}) > 0
+    end)()]]
+    local expression = code:format(note_win, mode)
+    eq(
+      vim.wait(5000, function()
+        return child.lua_get(expression)
+      end, 10),
+      true
+    )
+  end
+  rendered_in("nt")
+  child.type_keys("i")
+  rendered_in("t")
+end
+
 T["rendering"]["table columns line up on screen"] = function()
   open(NOTE)
   go(1)

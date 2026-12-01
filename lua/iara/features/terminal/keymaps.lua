@@ -2,10 +2,13 @@
 ---
 --- Normal mode gets F7 and the `Space t` group. Iara-owned terminals
 --- also get F7 and window navigation during input.
---- Leader keys, Esc, Ctrl+c, and Ctrl+\ Ctrl+n keep their native
---- behavior. A `config.keymaps` entry for the same "<mode> <lhs>"
---- (a replacement or `false`) wins over these defaults.
+--- Esc returns to Normal mode and Ctrl+d sends EOF from either mode.
+--- A `config.keymaps` entry for the same "<mode> <lhs>" (a replacement
+--- or `false`) wins over these defaults.
 local M = {}
+
+local TO_NORMAL = [[<C-\><C-n>]]
+M.EXIT_INPUT_DESC = "Leave terminal input"
 
 ---@class IaraTerminalMapping
 ---@field mode string
@@ -93,7 +96,7 @@ local function map_window_navigation(bufnr, direction, name)
       return lhs
     end
     local move = [[<Cmd>lua require("iara.core.keymaps").move_window(%q)<CR>]]
-    return [[<C-\><C-n>]] .. move:format(direction)
+    return TO_NORMAL .. move:format(direction)
   end, {
     buffer = bufnr,
     desc = "Go to " .. name .. " window",
@@ -107,7 +110,7 @@ local function rhs(terminal, mapping)
   end
 end
 
----Define the normal mappings unless `config.keymaps` names them.
+---Define global mappings unless `config.keymaps` names them.
 ---@param terminal table The `iara.features.terminal` module.
 ---@param keymaps table<string, any>? `config.keymaps`.
 function M.setup(terminal, keymaps)
@@ -119,6 +122,23 @@ function M.setup(terminal, keymaps)
       })
     end
   end
+  if not user_owns("t", "<Esc>") then
+    vim.keymap.set("t", "<Esc>", TO_NORMAL, { desc = M.EXIT_INPUT_DESC })
+  end
+end
+
+---Let Ctrl+d send the EOF key from Normal mode in a terminal buffer.
+---@param bufnr integer
+function M.map_eof(bufnr)
+  if user_owns("n", "<C-d>") then
+    return
+  end
+  vim.keymap.set("n", "<C-d>", function()
+    local channel = vim.bo[bufnr].channel
+    if channel > 0 and vim.api.nvim_get_chan_info(channel).stream == "job" then
+      vim.api.nvim_chan_send(channel, "\4")
+    end
+  end, { buffer = bufnr, desc = "Send Ctrl+d to the terminal" })
 end
 
 ---Map controls in terminal input of one owned terminal buffer.

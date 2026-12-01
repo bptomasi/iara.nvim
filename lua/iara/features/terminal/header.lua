@@ -14,6 +14,7 @@
 --- so a streaming panel costs nothing extra per line or keystroke.
 local float = require("iara.core.float")
 local icons = require("iara.core.icons")
+local keymaps = require("iara.features.terminal.keymaps")
 local title = require("iara.features.terminal.title")
 
 local M = {}
@@ -83,7 +84,9 @@ local function leader()
 end
 
 local function input_hints()
-  local hints = { { key = "^\\^n", text = "normal" } }
+  local mapping = vim.fn.maparg("<Esc>", "t", false, true)
+  local exit = mapping.desc == keymaps.EXIT_INPUT_DESC and "Esc" or "^\\^n"
+  local hints = { { key = exit, text = "normal" } }
   if vim.fn.maparg("<F7>", "t") ~= "" then
     table.insert(hints, { key = "F7", text = "hide" })
   end

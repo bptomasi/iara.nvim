@@ -435,16 +435,17 @@ symlinks.
 | `Space ts` | | Main terminal at the side (right) |
 | `Space tv` | `:IaraTermPosition` | Move the panel to the next position |
 | | `:IaraTermPosition top` | Panel at a position (see below) |
-| `Ctrl-\ Ctrl-n` (terminal) | `:IaraTermExit` | Enter Terminal-Normal mode |
+| `Esc` (terminal) | `:IaraTermExit` | Enter Terminal-Normal mode |
+| `Ctrl-d` | | Send EOF to the terminal program |
 | | `:IaraTermStop` | Stop this terminal's job |
 | | `:IaraTermRestart` | Restart this terminal |
 | | `:IaraTermDispose` | Remove this exited terminal |
 
 Iara opens and focuses terminals in Normal mode. Use `Space tn` or
 other editor shortcuts directly. Press `i` to send input to the program
-and `Ctrl-\ Ctrl-n` to return to Normal mode. The status line shows
-`NORMAL` or `TERMINAL` as you switch. `Esc` and `Ctrl-c` go to the
-program while it has input. In Iara's panels, `Ctrl-h/j/k/l` leave
+and `Esc` to return to Normal mode. The status line shows `NORMAL` or
+`TERMINAL` as you switch. `Ctrl-d` sends EOF from either mode, and
+`Ctrl-c` goes to the program while it has input. `Ctrl-h/j/k/l` leave
 terminal input and move to a neighboring window. With no window in
 that direction, the key goes to the program.
 
@@ -888,7 +889,8 @@ unpainted).
   bullets, and rules are drawn too. The line under the cursor shows
   its raw text, and Insert mode shows the whole note raw (like
   Obsidian's source mode), so you always type exactly what is in the
-  file; leaving Insert mode renders it again. (Rendering while typing
+  file; leaving Insert mode renders it again. Notes remain rendered
+  beside a focused terminal. (Rendering while typing
   cost several milliseconds per key.) `Space mr` or
   `:IaraMarkdownToggle` turns rendering off
   and on for every Markdown buffer. Large or long-line files

@@ -196,10 +196,13 @@ function M.open(ref, preferred, answer_win)
     api.nvim_set_current_win(win)
   end
   local split = needs_split(buf, answer_win) and "split" or nil
-  local ok, err =
+  local ok, opened =
     pcall(require("iara.features.picker.open").jump, { bufnr = buf }, split)
   if not ok then
-    return nil, tostring(err)
+    return nil, tostring(opened)
+  end
+  if not opened then
+    return nil, "opening the source was canceled"
   end
   vim.bo[buf].buflisted = true
   if ref.kind == "pdf" then

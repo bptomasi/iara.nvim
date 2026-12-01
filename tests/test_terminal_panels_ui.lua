@@ -10,7 +10,7 @@ local helpers = require("helpers")
 local eq = MiniTest.expect.equality
 
 local WIDTH, HEIGHT = 120, 35
-local INPUT_EXIT_HINT = "^\\^n normal"
+local INPUT_EXIT_HINT = "Esc normal"
 
 local child = nil
 -- The project directory of the edited file, where shells start.
@@ -173,7 +173,7 @@ T["the shell status line shows the input and Normal modes"] = function()
   expect_has(status_row(screen), " Terminal · sh  running")
   expect_has(status_row(screen), " TERMINAL ")
   eq(screen:find("␣tn new", 1, true), nil)
-  child:input([[<C-\><C-n>]])
+  child:input("<Esc>")
   wait_mode("nt")
   screen = settled({ " NORMAL ", " Terminal · sh  running", "␣tn new" })
   expect_has(status_row(screen), " NORMAL ")

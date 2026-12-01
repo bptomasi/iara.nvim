@@ -329,7 +329,7 @@ T["focus is idempotent and never hides"] = function()
   eq(#run("return registry.list()"), 1)
 end
 
-T["Esc and Ctrl+c reach the program; Ctrl+\\ Ctrl+n leaves input"] = function()
+T["Esc returns to Normal and Ctrl+c reaches the program"] = function()
   local dir = helpers.temp_dir()
   local script = dir .. "/keys.sh"
   helpers.write_file(
@@ -349,9 +349,6 @@ T["Esc and Ctrl+c reach the program; Ctrl+\\ Ctrl+n leaves input"] = function()
   eq(wait_mode("t"), "t")
   local bufnr = run("return vim.api.nvim_get_current_buf()")
   run("wait_text(..., 'READY')", bufnr)
-  child.type_keys("<Esc>")
-  match(run("return wait_text(..., ' 1b')", bufnr), " 1b")
-  eq(mode(), "t")
   child.type_keys("<C-c>")
   match(run("return wait_text(..., 'GOT_INT')", bufnr), "GOT_INT")
   eq(mode(), "t")
@@ -360,8 +357,9 @@ T["Esc and Ctrl+c reach the program; Ctrl+\\ Ctrl+n leaves input"] = function()
   child.type_keys(" tn")
   match(run("return wait_text(..., ' 6e')", bufnr), " 20\n 74\n 6e")
   eq(mode(), "t")
-  child.type_keys([[<C-\><C-n>]])
+  child.type_keys("<Esc>")
   eq(wait_mode("nt"), "nt")
+  eq(run("return text(...):find(' 1b', 1, true) == nil", bufnr), true)
   eq(run("return alive(registry.list()[1])"), true)
 end
 
@@ -393,7 +391,7 @@ T["terminal input has no leader mappings"] = function()
     table.sort(lhs)
     return lhs
   ]])
-  eq(maps, { "<c-h>", "<c-j>", "<c-k>", "<c-l>", "<f7>" })
+  eq(maps, { "<c-h>", "<c-j>", "<c-k>", "<c-l>", "<esc>", "<f7>" })
 end
 
 T["entering a hidden terminal buffer does not start input"] = function()
@@ -579,7 +577,9 @@ end
 T["personal keymaps replace or remove the defaults"] = function()
   start_with_keymaps({
     ["n <F7>"] = false,
+    ["n <C-d>"] = false,
     ["t <F7>"] = false,
+    ["t <Esc>"] = false,
     ["t <C-h>"] = false,
   })
   run("edit(...)", helpers.temp_dir())
@@ -588,13 +588,17 @@ T["personal keymaps replace or remove the defaults"] = function()
     return {
       normal = vim.fn.maparg("<F7>", "n"),
       leader = vim.fn.maparg("<leader>tt", "n", false, true).desc,
+      eof = vim.fn.maparg("<C-d>", "n"),
       f7 = vim.fn.maparg("<F7>", "t"),
+      escape = vim.fn.maparg("<Esc>", "t"),
       left = vim.fn.maparg("<C-h>", "t"),
     }
   ]])
   eq(state.normal, "")
   eq(state.leader, "Toggle main terminal")
+  eq(state.eof, "")
   eq(state.f7, "")
+  eq(state.escape, "")
   eq(state.left, "")
 end
 
@@ -638,6 +642,29 @@ T["Space ts shows the main terminal at the right"] = function()
   eq(state.current, state.win)
   eq(state.width, math.floor(state.columns * 0.4))
   eq(run("return registry.get(...).role", state.id), "main")
+end
+
+T["Space ts puts the Normal cursor at a delayed shell prompt"] = function()
+  local dir = helpers.temp_dir()
+  local shell = dir .. "/prompt.sh"
+  local prompt = "delayed prompt %"
+  helpers.write_file(
+    shell,
+    [[#!/bin/sh
+sleep 0.1
+printf 'delayed prompt %% '
+exec cat
+]]
+  )
+  assert(vim.uv.fs_chmod(shell, 493))
+  run("local shell, dir = ...; vim.o.shell = shell; edit(dir)", shell, dir)
+  child.type_keys(" ts")
+  eq(wait_mode("nt"), "nt")
+  local bufnr = child.api.nvim_get_current_buf()
+  match(run("return wait_text(..., 'delayed prompt')", bufnr), "delayed prompt")
+  local column = child.api.nvim_win_get_cursor(0)[2]
+  eq(column >= #prompt - 1, true)
+  eq(mode(), "nt")
 end
 
 -- UX2: Space tv cycles bottom, right, top, left, float (it used to swap
@@ -749,7 +776,9 @@ eof["Ctrl+D closes the panel and disposes it"] = function(switch_windows)
     child.type_keys("<C-h>")
     eq(wait_mode("n"), "n")
     eq(run("return vim.api.nvim_get_current_win()"), editor)
-    child.type_keys("<C-l>i<C-d>")
+    child.type_keys("<C-l>")
+    eq(wait_mode("nt"), "nt")
+    child.type_keys("<C-d>")
   else
     child.type_keys("<C-d>")
   end

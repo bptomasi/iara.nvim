@@ -445,6 +445,10 @@ end
 function M.show_side()
   M.set_position("right")
   M.focus_main()
+  local win = shell_panel:window()
+  if win and win == vim.api.nvim_get_current_win() then
+    require("iara.features.terminal.cursor").place(win)
+  end
 end
 
 ---Record of the terminal in the current window, else of a panel.
@@ -557,6 +561,12 @@ local function create_autocmds()
     group = group,
     pattern = "IaraTerminalChanged",
     callback = on_terminal_changed,
+  })
+  vim.api.nvim_create_autocmd("TermOpen", {
+    group = group,
+    callback = function(args)
+      keymaps.map_eof(args.buf)
+    end,
   })
 end
 

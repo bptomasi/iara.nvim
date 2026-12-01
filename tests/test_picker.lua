@@ -184,6 +184,20 @@ T["jump"]["shows a buffer in a new window and clamps the line"] = function()
   eq(cursor(), { 3, 0 })
 end
 
+T["jump"]["opens a tab without losing unsaved text"] = function()
+  child.o.hidden = false
+  child.api.nvim_buf_set_lines(0, 0, -1, false, { "unsaved" })
+  local original = child.api.nvim_get_current_buf()
+  local path = write("new-tab.txt", "one\ntwo\n")
+  jump({ path = path, row = 1 }, "tabnew")
+  eq(#child.api.nvim_list_tabpages(), 2)
+  eq(child.api.nvim_buf_get_name(0), path)
+  eq(cursor(), { 2, 0 })
+  child.cmd("tabprevious")
+  eq(child.api.nvim_get_current_buf(), original)
+  eq(child.api.nvim_get_current_line(), "unsaved")
+end
+
 T["preview"] = MiniTest.new_set({
   hooks = {
     pre_case = function()

@@ -828,7 +828,7 @@ T["leader opens real pickers from the Iara terminal panel"] = function()
   eq(in_terminal_mode("nt"), true)
   child:input("i")
   eq(in_terminal_mode("t"), true)
-  child:input([[<C-\><C-n>]])
+  child:input("<Esc>")
   eq(in_terminal_mode("nt"), true)
 end
 
@@ -839,6 +839,113 @@ vim.api.nvim_create_user_command("IaraFiles", function()
   require("iara.features.search").open({ mode = "files" })
 end, {})
 ]]
+
+local swap_owner
+local swap = MiniTest.new_set({
+  hooks = {
+    pre_case = function()
+      swap_owner = helpers.new_child()
+    end,
+    post_case = function()
+      swap_owner.stop()
+    end,
+  },
+})
+T["Find files with a live swapfile"] = swap
+
+local ENABLE_SWAP = [[
+vim.o.directory = ... .. "//"
+vim.o.updatecount = 200
+vim.o.swapfile = true
+]]
+
+local function choose_busy_file(keys)
+  child:input(":IaraFiles<CR>")
+  child:wait_screen("Find files")
+  child:input("ibusy.txt")
+  local results = child:wait_screen("1 file ")
+  assert(has(results, "1 file "), results)
+  child:input(keys or "<CR>")
+  local prompt = child:wait_screen("pen Read-Only")
+  assert(has(prompt, "pen Read-Only"), prompt)
+  eq(has(prompt, "stack traceback"), false)
+end
+
+local function open_swap_search_project()
+  local dir = project({
+    [".git/HEAD"] = "ref: refs/heads/main\n",
+    ["init.lua"] = "local M = {}\n",
+    ["busy.txt"] = "Saved file contents\n",
+  })
+  local swap_dir = helpers.temp_dir()
+  local file = vim.fs.joinpath(dir, "busy.txt")
+  swap_owner.lua(ENABLE_SWAP, { swap_dir })
+  local swapfile = swap_owner.lua(
+    [[
+    vim.cmd.edit(vim.fn.fnameescape(...))
+    vim.api.nvim_buf_set_lines(0, 0, -1, false, { "Unsaved edits" })
+    vim.cmd.preserve()
+    return vim.fn.swapname(0)
+  ]],
+    { file }
+  )
+  assert(vim.uv.fs_stat(swapfile))
+  local snacks = pinned_plugin("folke/snacks.nvim")
+  start({
+    cwd = dir,
+    file = vim.fs.joinpath(dir, "init.lua"),
+    before = REAL_FILES:format(snacks),
+  })
+  wait_file_screen()
+  child:lua(ENABLE_SWAP, { swap_dir })
+  child:lua([[pcall(vim.api.nvim_del_augroup_by_name, "nvim.swapfile")]])
+  return swapfile
+end
+
+local function cancel_swap(choice)
+  child:input(choice)
+  wait_for(function(c)
+    local screen = c:screen()
+    return has(screen, "Press ENTER")
+      or (
+        has(rows(screen)[HEIGHT - 1], "init.lua")
+        and not has(screen, "already exists!")
+      )
+  end)
+  local after_abort = child:screen()
+  snapshot("swap-" .. choice, after_abort)
+  assert(not has(after_abort, "stack traceback"), after_abort)
+  if has(after_abort, "Press ENTER") then
+    child:input("<CR>")
+  end
+  eq(
+    wait_for(function(c)
+      return c:lua("return vim.fn.mode()") == "n"
+    end),
+    true
+  )
+  eq(child:lua("return vim.fn.expand('%:t')"), "init.lua")
+  eq(child:lua("return #vim.api.nvim_list_wins()"), 1)
+  eq(has(child:screen(), "stack traceback"), false)
+end
+
+swap["lets the user cancel or open read-only"] = function()
+  local swapfile = open_swap_search_project()
+  choose_busy_file()
+  cancel_swap("q")
+  choose_busy_file("<Esc>v")
+  cancel_swap("a")
+  choose_busy_file()
+  child:input("o")
+  eq(
+    wait_for(function(c)
+      return c:lua("return vim.bo.readonly")
+    end),
+    true
+  )
+  eq(child:lua("return vim.fn.getline(1)"), "Saved file contents")
+  assert(vim.uv.fs_stat(swapfile))
+end
 
 -- Windows of the current tab page: file name (tail) of each normal
 -- buffer, and whether any window still shows the start screen.

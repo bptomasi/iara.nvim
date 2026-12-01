@@ -75,6 +75,9 @@ function M.buffer_column(location, col)
 end
 
 local function target_buffer(location)
+  if location.bufnr == 0 then
+    return vim.api.nvim_get_current_buf()
+  end
   if location.bufnr then
     return location.bufnr
   end
@@ -87,20 +90,45 @@ local function target_buffer(location)
   return bufnr
 end
 
+local SPLIT_COMMANDS = {
+  split = "sbuffer",
+  vsplit = "vertical sbuffer",
+  tabnew = "tab sbuffer",
+}
+
+local function show_buffer(bufnr, command)
+  local open = SPLIT_COMMANDS[command]
+  if command and not open then
+    vim.cmd(command)
+  end
+  -- These commands let Neovim ask about swapfiles and close a rejected split.
+  local ok, err = pcall(vim.cmd, ("hide %s %d"):format(open or "buffer", bufnr))
+  if not ok then
+    local message = tostring(err)
+    local canceled = message:find(":E325:", 1, true)
+      or message:match("Vim:Interrupt$")
+      or message:match("Keyboard interrupt$")
+    if not canceled then
+      error(err, 0)
+    end
+    return false
+  end
+  return vim.api.nvim_get_current_buf() == bufnr
+end
+
 ---Show the location in the current window, after an optional window
 ---command, and record the jump. With a `row`, the cursor goes to that
 ---line (clamped to the buffer) and byte column.
 ---@param location IaraPickerLocation
 ---@param command string? Run first, for example "split", "vsplit",
 ---  or "tabnew".
----@return integer bufnr
+---@return integer|nil bufnr Nil when opening was canceled.
 function M.jump(location, command)
   local bufnr = target_buffer(location)
-  if command then
-    vim.cmd(command)
-  end
   vim.cmd("normal! m'")
-  vim.api.nvim_win_set_buf(0, bufnr)
+  if not show_buffer(bufnr, command) then
+    return nil
+  end
   if location.row == nil then
     return bufnr
   end
