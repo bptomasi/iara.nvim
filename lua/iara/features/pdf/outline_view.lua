@@ -66,8 +66,8 @@ local function icon_for(state, id)
     return "◦", "IaraSearchDir"
   end
   local expanded = state.expanded[id] or state.matches
-  -- Nerd Font's chevron-down and chevron-right share the same cell width.
-  return expanded and "\u{f0140}" or "\u{f0142}", "Directory"
+  -- Octicons chevrons retain the same proportions when rotated.
+  return expanded and "\u{f47c}" or "\u{f460}", "Directory"
 end
 
 local function row_text(state, id)
