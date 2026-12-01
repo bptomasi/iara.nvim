@@ -704,11 +704,12 @@ Scroll continuously with the mouse wheel, `j`, `k`, `Ctrl-d`, or `Ctrl-u`.
 In the graphical viewer, tap `jj` or `kk` quickly and hold the second
 press to scroll six lines per repeat once the repeats start. Holding
 one key from the first press uses one line per repeat. The faster speed
-resets after a pause or direction change. Use `J` or `K` to scroll six
-lines per press or repeat directly.
-Use `]p` and `[p` to jump by page, `gg` and `G` to jump to either end,
-and `q` to close the viewer. Type `:42<Enter>` or `42G` to jump straight
-to page 42, or press `gp` to open the page prompt.
+resets after a pause or direction change.
+Press `J` (`Shift-j`) or `]p` to jump to the next page and `K` (`Shift-k`)
+or `[p` to jump to the previous page. A count like `3J` skips three pages.
+Use `gg` and `G` to jump to either end and `q` to close the viewer.
+Type `:42<Enter>` or `42G` to jump straight to page 42, or press `gp`
+to open the page prompt.
 The page counter stays in the statusline.
 
 Open the PDF's table of contents with `gO` or `:IaraPDFContents`. The

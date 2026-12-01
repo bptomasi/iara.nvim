@@ -1501,38 +1501,27 @@ local function scroll_key_rows(view, win, direction)
   return previous.phase == "fast" and fast_scroll_rows or 1
 end
 
-local function bind_scroll_key(view, key, direction, fast)
+local function bind_scroll_key(view, key, direction)
   local native = vim.keycode(direction > 0 and "<C-e>" or "<C-y>")
-  vim.keymap.set(
-    "n",
-    key,
-    function()
-      local win = api.nvim_get_current_win()
-      local selection = view.selections[win]
-      if selection and not fast then
-        return selection:vertical(direction)
-      end
-      if fast then
-        view.scroll_key = nil
-      end
-      local rows = fast and fast_scroll_rows * vim.v.count1
-        or scroll_key_rows(view, win, direction)
-      if view.virtual then
-        scroll_virtual(view, win, rows * direction)
-      else
-        vim.cmd.normal({ args = { rows .. native }, bang = true })
-      end
-    end,
-    { buffer = view.buf, desc = fast and "Scroll PDF quickly" or "Scroll PDF" }
-  )
+  vim.keymap.set("n", key, function()
+    local win = api.nvim_get_current_win()
+    local selection = view.selections[win]
+    if selection then
+      return selection:vertical(direction)
+    end
+    local rows = scroll_key_rows(view, win, direction)
+    if view.virtual then
+      scroll_virtual(view, win, rows * direction)
+    else
+      vim.cmd.normal({ args = { rows .. native }, bang = true })
+    end
+  end, { buffer = view.buf, desc = "Scroll PDF" })
 end
 
 local function bind_scroll_keys(view)
-  for key, direction in pairs({ j = 1, k = -1 }) do
-    bind_scroll_key(view, key, direction, false)
-    bind_scroll_key(view, key:upper(), direction, true)
-  end
-  view.scroll_keys = { "j", "k", "J", "K" }
+  bind_scroll_key(view, "j", 1)
+  bind_scroll_key(view, "k", -1)
+  view.scroll_keys = { "j", "k" }
 end
 
 local function virtual_keys(view)
@@ -1920,21 +1909,29 @@ local function bind_outline(view, map)
   })
 end
 
+local function bind_page_steps(view, map)
+  local function next_page()
+    go(view, current_page(view) + vim.v.count1)
+  end
+  local function previous_page()
+    go(view, current_page(view) - vim.v.count1)
+  end
+  map("J", next_page, "Next PDF page")
+  map("]p", next_page, "Next PDF page")
+  map("K", previous_page, "Previous PDF page")
+  map("[p", previous_page, "Previous PDF page")
+end
+
 local function map_keys(view)
   local function map(lhs, action, desc)
     vim.keymap.set("n", lhs, action, { buffer = view.buf, desc = desc })
   end
   search_ui.bind(view, map, search_hooks)
   bind_outline(view, map)
+  bind_page_steps(view, map)
   map("<Esc>", function()
     escape(view)
   end, "Clear PDF selection or search highlights")
-  map("]p", function()
-    go(view, current_page(view) + vim.v.count1)
-  end, "Next PDF page")
-  map("[p", function()
-    go(view, current_page(view) - vim.v.count1)
-  end, "Previous PDF page")
   map("gg", function()
     go(view, 1)
   end, "First PDF page")

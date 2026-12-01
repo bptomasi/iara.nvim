@@ -360,6 +360,10 @@ graphical["text fallback drops graphical scroll keys"] = function()
   eq(child.fn.maparg("<C-d>", "n"), "")
   child.type_keys("j")
   wait_page(2)
+  child.type_keys("K")
+  wait_page(1)
+  child.type_keys("2J")
+  wait_page(3)
 end
 
 graphical["a popup beside a PDF leaves its frame alone"] = function()
@@ -411,6 +415,45 @@ graphical["page jumps target the originating PDF split"] = function()
     return child.lua_get("vim.w.iara_pdf_page") == " 2/3 "
   end)
   eq(child.lua_get("vim.w[...].iara_pdf_page", { origin }), " 3/3 ")
+end
+
+local page_steps = MiniTest.new_set({ parametrize = { { false }, { true } } })
+graphical["whole-page keys"] = page_steps
+
+local function wait_page_start(page)
+  wait_drawings(function()
+    return child.lua_get(
+      [[(function(page)
+        if vim.w.iara_pdf_page ~= (" %d/3 "):format(page) then return false end
+        for key, control in pairs(_G.paint_controls) do
+          local read_top = _G.preview_tops[key]
+          local top = read_top and read_top() or vim.fn.line("w0")
+          if control.slot.row == top then return true end
+        end
+        return false
+      end)(...)]],
+      { page }
+    )
+  end)
+end
+
+page_steps["J and K jump to page starts and honor counts"] = function(virtual)
+  child.lua(
+    [[local virtual = ...
+    require("iara.features.pdf.graphics").virtual_scroll =
+      function() return virtual end]],
+    { virtual }
+  )
+  open()
+  wait_page_start(1)
+  child.type_keys("5j", "J")
+  wait_page_start(2)
+  child.type_keys("5j", "K")
+  wait_page_start(1)
+  child.type_keys("2J", "J")
+  wait_page_start(3)
+  child.type_keys("2K", "K")
+  wait_page_start(1)
 end
 
 graphical["reuses page one and batches adjacent pages while idle"] = function()
@@ -898,10 +941,6 @@ graphical["a slower double tap can still start fast PDF scrolling"] = function()
   wait_drawings(function()
     return child.fn.line("w0") == 9
   end)
-  child.type_keys("2J")
-  eq(child.fn.line("w0"), 21)
-  child.type_keys("K")
-  eq(child.fn.line("w0"), 15)
 end
 
 graphical["holding a PDF scroll key keeps the normal repeat step"] = function()

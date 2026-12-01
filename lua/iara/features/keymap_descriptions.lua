@@ -151,10 +151,10 @@ local DETAILS = {
     .. " cursor, including parent keys and array indices.",
   ["Toggle structured breadcrumb"] = "Shows or hides the JSON path"
     .. " displayed as you move the cursor.",
-  ["Next PDF page"] = "Jumps to the next page. A count with ]p advances"
+  ["Next PDF page"] = "Jumps to the next page. A count with J or ]p advances"
     .. " that many pages.",
-  ["Previous PDF page"] = "Jumps to the previous page. A count with [p moves"
-    .. " back that many pages.",
+  ["Previous PDF page"] = "Jumps to the previous page. A count with K or [p"
+    .. " moves back that many pages.",
   ["First PDF page"] = "Jumps to the beginning of the document.",
   ["Go to PDF page or last page"] = "Jumps to the last page. Prefix G with"
     .. " a number to go directly to that page.",
@@ -170,8 +170,6 @@ local DETAILS = {
   ["Scroll PDF"] = "Moves vertically through the document. With keyboard"
     .. " scrolling, hold j or k for normal speed, or tap twice and hold"
     .. " the second press for six lines per repeat.",
-  ["Scroll PDF quickly"] = "Moves six lines for each press or repeat."
-    .. " Use J to move down and K to move up.",
   ["Pan PDF horizontally"] = "Moves across the zoomed page in the current"
     .. " pane. Use it to reach content beyond either edge.",
   ["Zoom in PDF"] = "Magnifies the PDF in the current pane. Use h or l"
