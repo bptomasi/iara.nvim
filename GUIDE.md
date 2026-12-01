@@ -435,19 +435,18 @@ symlinks.
 | `Space ts` | | Main terminal at the side (right) |
 | `Space tv` | `:IaraTermPosition` | Move the panel to the next position |
 | | `:IaraTermPosition top` | Panel at a position (see below) |
-| `F8` (terminal) | `:IaraTermExit` | Enter Terminal-Normal mode |
+| `Ctrl-\ Ctrl-n` (terminal) | `:IaraTermExit` | Enter Terminal-Normal mode |
 | | `:IaraTermStop` | Stop this terminal's job |
 | | `:IaraTermRestart` | Restart this terminal |
 | | `:IaraTermDispose` | Remove this exited terminal |
 
-`F8` or `Ctrl-\ Ctrl-n` enters Terminal-Normal mode. The mode in the
-status line changes from `TERMINAL` to `NORMAL`. Editor mappings such as
-`Space ff` and `Space tl` work from that buffer, and `i` resumes input
-to the program. `Esc` and `Ctrl-c` go to the program while it has input.
-In Iara's terminal panels,
-`Ctrl-h/j/k/l` move focus directly from terminal input. Moving into a
-live panel with those shortcuts resumes terminal input. With no window
-in that direction, the key goes to the running program.
+Iara opens and focuses terminals in Normal mode. Use `Space tn` or
+other editor shortcuts directly. Press `i` to send input to the program
+and `Ctrl-\ Ctrl-n` to return to Normal mode. The status line shows
+`NORMAL` or `TERMINAL` as you switch. `Esc` and `Ctrl-c` go to the
+program while it has input. In Iara's panels, `Ctrl-h/j/k/l` leave
+terminal input and move to a neighboring window. With no window in
+that direction, the key goes to the program.
 
 By default shells share one panel and agent sessions share another, so a
 shell at the bottom and Claude Code at the right can be visible together. Each

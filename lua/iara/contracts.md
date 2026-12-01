@@ -1370,8 +1370,9 @@ function M.show_side() end
 Commands: `:IaraTermToggle`, `:IaraTermFocus`, `:IaraTermNew`, `:IaraTermSplit`,
 `:IaraTermHere`, `:IaraTermSelect`, `:IaraTermExit`, `:IaraTermStop`,
 `:IaraTermRestart`, `:IaraTermDispose`, `:IaraTermPosition [side]`.
-`F8` in Terminal mode invokes `:IaraTermExit` unless overridden by
-`config.keymaps`. Terminal-Normal mode uses the editor's Normal mappings.
+Iara opens and focuses terminals in Normal mode, with the editor's
+Normal mappings. `i` enters Terminal mode and `Ctrl-\ Ctrl-n` returns
+to Normal mode. Directional mappings leave input when moving focus.
 The selector lists Iara sessions and other loaded terminal buffers in
 all tabs. A native terminal is focused in its existing window or shown
 in a new split if hidden, with its existing job.
@@ -1441,25 +1442,27 @@ closed (it shows an editing buffer instead).
 surface ('winhighlight' `Normal`, `NormalNC`, `NormalFloat` to
 `IaraPanel`, `WinBar`/`WinBarNC` to `IaraPanelHeader`, buffer-local
 scope only) and gives it a header: docked, a winbar (`winbar(bufnr,
-width, focused)`: `▎` bar, icon and label, launch directory, state,
-right-aligned hints; `docked_chunks(description, width, focused) ->
+width, focused, input)`: `▎` bar, icon and label, launch directory, state,
+right-aligned hints; `docked_chunks(description, width, focused, input) ->
 left, right` drops the directory first, then hints from the end);
 floating, a left title (`float_title(description, width, focused)`:
 `iara.core.float.title` (accent when focused, muted when idle), a
 `float.rule` filler in the frame's color, the state chip, never wider
-than `width`), footer hints (`float_footer( description, width)`,
+than `width`), footer hints (`float_footer(description, width, input)`,
 `iara.core.float.footer`), and a straight frame whose color shows the
 focus (V13: 'winhighlight' maps `FloatBorder` and `FloatTitle` to
 `IaraFloatBorderFocus` and `IaraFloatTitleFocus` while focused, to
 themselves otherwise). `clear(win)`
 removes all of it;
-`refresh()` redecorates the panels of the current tab. `hints(kind)`
-lists `HINTS[kind]` whose normal-mode mapping exists (leader shown,
+`refresh()` redecorates the panels and terminal splits of the current tab.
+`hints(kind, input)` shows how to leave Terminal mode while it has input.
+In Normal mode it lists `HINTS[kind]` whose mapping exists (leader shown,
 Space as `␣`); `state(state) -> text, group`. The window variable
 `w:iara_panel` (`MARK`) marks decorated windows. Headers are rebuilt
 only on `WinEnter`, `WinResized`, `VimResized`, `IaraTerminalChanged`,
-and `BufWinEnter` of a marked window (a window showing another buffer
-loses the look); terminal output and typing never rebuild them. The
+`ModeChanged` to or from Terminal mode, and `BufWinEnter` of a marked
+window (a window showing another buffer loses the look). Output and
+ordinary typing never rebuild the header. The
 autocommands are created by the first `decorate`. `FALLBACK_LINKS`
 are linked (`default`) under a foreign colorscheme. Panels call it on
 open, show, and move.

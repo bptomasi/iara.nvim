@@ -5,9 +5,8 @@
 --- starts. Records and processes belong to the registry (T2); windows
 --- belong to `panel`: shells can share a panel or show in independent
 --- splits, and agents use their own panel (UX2). Hiding never
---- stops a job, and no action restarts one silently. Explicit show and
---- focus, including directional shortcuts, enter terminal input.
---- Ordinary buffer entry leaves the user in control of the mode.
+--- stops a job, and no action restarts one silently. Terminal windows
+--- open in Normal mode so editor shortcuts work immediately.
 ---
 --- A shell (role main or shell) that exits for any reason closes its
 --- panel and is disposed at once, unless `features.terminal`
@@ -56,56 +55,23 @@ local function record_for_buffer(bufnr)
   return nil
 end
 
----Enter terminal input once the current action has finished, unless a
----newer action started or focus moved away from the terminal buffer.
-local function enter_input(win, bufnr)
-  local generation = action_generation
-  vim.schedule(function()
-    local current = generation == action_generation
-      and vim.api.nvim_get_current_win() == win
-      and vim.api.nvim_get_current_buf() == bufnr
-    if current then
-      vim.cmd.startinsert()
-    end
-  end)
-end
-
----Directional navigation focused an open panel. Resume its running job.
-function M.resume_panel_input()
-  local win = vim.api.nvim_get_current_win()
-  if not panel.is_split(win) and not panel.containing(win) then
-    return
-  end
-  local bufnr = vim.api.nvim_win_get_buf(win)
-  local record = record_for_buffer(bufnr)
-  if record and record.status == "running" then
-    -- Switch modes before the next queued key goes to Terminal-Normal.
-    vim.cmd.startinsert()
-  end
-end
-
----Show a record in the panel of its role and focus it; a live job gets
----input. `position`, when given, is where that panel opens from now on.
+---Show a record in the panel of its role and focus it. `position`, when
+---given, is where that panel opens from now on.
 ---@return boolean shown
 local function present(record, position)
   local target = panel.for_role(record.role)
-  local ok, win = pcall(function()
+  local ok, err = pcall(function()
     if position then
       target:set_position(position)
     end
-    return target:show(record.bufnr)
+    target:show(record.bufnr)
   end)
   if not ok then
-    notify("cannot open the terminal panel: " .. tostring(win))
+    notify("cannot open the terminal panel: " .. tostring(err))
     return false
   end
-  -- With 'noshowmode', entering terminal input never redraws the command
-  -- line, so a message from an earlier action (such as "no terminals
-  -- yet") would stay under the terminal that now exists.
+  -- Clear any message left by an earlier action, such as "no terminals yet".
   vim.api.nvim_echo({ { "" } }, false, {})
-  if record.status == "running" then
-    enter_input(win, record.bufnr)
-  end
   return true
 end
 
@@ -210,13 +176,6 @@ local function open_split()
   return win
 end
 
-local function show_split(win, record)
-  panel.show_split(win, record.bufnr)
-  if record.status == "running" then
-    enter_input(win, record.bufnr)
-  end
-end
-
 ---Space t-: start a shell below a terminal or the editing window.
 function M.split_below()
   next_action()
@@ -231,7 +190,7 @@ function M.split_below()
     return
   end
   split_sessions[record.id] = true
-  show_split(win, record)
+  panel.show_split(win, record.bufnr)
 end
 
 ---Directory of a named local file buffer, which may be modified.
@@ -337,27 +296,23 @@ end
 local function present_split(record, win)
   win = win or terminal_split(record.bufnr) or open_split()
   if win then
-    show_split(win, record)
+    panel.show_split(win, record.bufnr)
     return true
   end
   return false
 end
 
 local function show_native(bufnr)
-  local ok, win = pcall(function()
+  local ok, err = pcall(function()
     local existing = native_window(bufnr)
     if existing then
       vim.api.nvim_set_current_win(existing)
-      return existing
+      return
     end
-    return vim.api.nvim_open_win(bufnr, true, { split = "below", win = -1 })
+    vim.api.nvim_open_win(bufnr, true, { split = "below", win = -1 })
   end)
   if not ok then
-    return notify("cannot show the terminal: " .. win)
-  end
-  local info = title.describe(bufnr)
-  if info and info.state == "running" then
-    enter_input(win, bufnr)
+    notify("cannot show the terminal: " .. tostring(err))
   end
 end
 

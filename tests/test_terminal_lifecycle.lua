@@ -355,7 +355,7 @@ T["a noisy hidden job keeps scrollback bounded; editing works"] = function()
   match(table.concat(state.last, "\n"), "noise %d+")
   -- Ctrl+c reaches the loop once the terminal is shown again.
   run("terminal.toggle_main()")
-  child.type_keys("<C-c>")
+  child.type_keys("i", "<C-c>")
   local stopped = run(
     [[
     local main = ...

@@ -8,14 +8,9 @@
 --- See contracts.md, sections 3 and 13.
 local M = {}
 
----Move like Ctrl-w, resuming input when the destination is a live panel.
+---Move focus like Ctrl-w.
 function M.move_window(direction, count)
-  local previous = vim.api.nvim_get_current_win()
   vim.cmd.wincmd({ args = { direction }, count = count or 1 })
-  local moved = previous ~= vim.api.nvim_get_current_win()
-  if moved and vim.bo.buftype == "terminal" then
-    require("iara.features.terminal").resume_panel_input()
-  end
 end
 
 local function window_mapping(direction, name)

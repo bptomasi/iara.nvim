@@ -169,7 +169,7 @@ T["launches claude with its native argv at the project root"] = function()
   match(transcript, "cwd=" .. vim.pesc(root.path))
   match(transcript, "argc=0")
   eq(run("return panel.agent:buffer()"), record.bufnr)
-  eq(wait_mode("t"), "t")
+  eq(wait_mode("nt"), "nt")
 end
 
 T["passes a configured argv unchanged and refuses bypass flags"] = function()
@@ -239,7 +239,7 @@ T["hiding the panel leaves the agent running"] = function()
   start()
   run("edit(...)", helpers.temp_dir())
   local record = launch("claude")[1]
-  eq(wait_mode("t"), "t")
+  eq(wait_mode("nt"), "nt")
   child.type_keys("<F7>")
   eq(wait_mode("n"), "n")
   eq(run("return panel.agent:window()"), vim.NIL)
@@ -398,7 +398,7 @@ T["a disabled module registers nothing; terminals still work"] = function()
   eq(run("return vim.fn.maparg(' aa', 'n')"), "")
   eq(run("return vim.fn.maparg(' as', 'x')"), "")
   child.type_keys("<F7>")
-  eq(wait_mode("t"), "t")
+  eq(wait_mode("nt"), "nt")
   eq(run("return registry.list()[1].role"), "main")
 end
 

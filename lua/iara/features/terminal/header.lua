@@ -69,12 +69,10 @@ M.HINTS = {
     { lhs = "<F7>", key = "F7", text = "hide" },
     { lhs = "<leader>t-", key = "<leader>t-", text = "split" },
     { lhs = "<leader>tn", key = "<leader>tn", text = "new" },
-    { key = "^\\^n", text = "normal" },
   },
   agent = {
     { lhs = "<leader>at", key = "<leader>at", text = "hide" },
     { lhs = "<leader>ap", key = "<leader>ap", text = "move" },
-    { key = "^\\^n", text = "normal" },
   },
 }
 
@@ -84,10 +82,30 @@ local function leader()
   return key == " " and "␣" or key
 end
 
+local function input_hints()
+  local hints = { { key = "^\\^n", text = "normal" } }
+  if vim.fn.maparg("<F7>", "t") ~= "" then
+    table.insert(hints, { key = "F7", text = "hide" })
+  end
+  return hints
+end
+
+local function display_hints(description, input)
+  local hints = M.hints(description.kind, input)
+  if not input and description.state == "running" then
+    table.insert(hints, 1, { key = "i", text = "input" })
+  end
+  return hints
+end
+
 ---Hints of `kind` whose mappings exist, keys as typed.
 ---@param kind "terminal"|"agent"
+---@param input boolean? The active terminal is receiving program input.
 ---@return { key: string, text: string }[]
-function M.hints(kind)
+function M.hints(kind, input)
+  if input then
+    return input_hints()
+  end
   local result = {}
   for _, hint in ipairs(M.HINTS[kind] or {}) do
     local mapped = not hint.lhs or vim.fn.maparg(hint.lhs, "n") ~= ""
@@ -214,9 +232,10 @@ end
 ---@param description IaraTerminalDescription
 ---@param width integer
 ---@param focused boolean
+---@param input boolean? The active terminal is receiving program input.
 ---@return table[] left, table[] right Chunks `{ text, group }`.
-function M.docked_chunks(description, width, focused)
-  local hints = M.hints(description.kind)
+function M.docked_chunks(description, width, focused, input)
+  local hints = display_hints(description, input)
   local all_hints = width_of(hint_chunks(hints)) + 2
   local left = docked_left(description, focused, true)
   if width_of(left) + all_hints > width then
@@ -234,13 +253,14 @@ end
 ---@param bufnr integer
 ---@param width integer
 ---@param focused boolean
+---@param input boolean? The active terminal is receiving program input.
 ---@return string
-function M.winbar(bufnr, width, focused)
+function M.winbar(bufnr, width, focused, input)
   local description = describe(bufnr)
   if not description then
     return ""
   end
-  local left, right = M.docked_chunks(description, width, focused)
+  local left, right = M.docked_chunks(description, width, focused, input)
   return statusline_text(left)
     .. "%#IaraPanelHeader#%="
     .. statusline_text(right)
@@ -274,11 +294,12 @@ end
 ---that fit between a border dash at each end.
 ---@param description IaraTerminalDescription
 ---@param width integer
+---@param input boolean? The active terminal is receiving program input.
 ---@return table[]
-function M.float_footer(description, width)
+function M.float_footer(description, width, input)
   local hints = vim.tbl_map(function(hint)
     return { hint.key, hint.text }
-  end, M.hints(description.kind))
+  end, display_hints(description, input))
   return float.footer(hints, width - 2)
 end
 
@@ -290,12 +311,12 @@ local function is_floating(win)
   return vim.api.nvim_win_get_config(win).relative ~= ""
 end
 
-local function decorate_float(win, description, focused)
+local function decorate_float(win, description, focused, input)
   local width = vim.api.nvim_win_get_width(win)
   set_local(win, "winbar", "")
   local frame = FRAME[focused == true]
   set_local(win, "winhighlight", SURFACE_HIGHLIGHT .. "," .. frame)
-  local footer = M.float_footer(description, width)
+  local footer = M.float_footer(description, width, input)
   vim.api.nvim_win_set_config(win, {
     title = M.float_title(description, width, focused),
     title_pos = "left",
@@ -317,13 +338,14 @@ function M.decorate(win)
   M.setup()
   vim.w[win][M.MARK] = true
   local focused = win == vim.api.nvim_get_current_win()
+  local input = focused and vim.api.nvim_get_mode().mode == "t"
   if is_floating(win) then
-    decorate_float(win, description, focused)
+    decorate_float(win, description, focused, input)
     return
   end
   set_local(win, "winhighlight", SURFACE_HIGHLIGHT)
   local width = vim.api.nvim_win_get_width(win)
-  set_local(win, "winbar", M.winbar(bufnr, width, focused))
+  set_local(win, "winbar", M.winbar(bufnr, width, focused, input))
 end
 
 ---Remove the panel surface and header from a window that no longer
@@ -341,23 +363,12 @@ function M.clear(win)
   end
 end
 
----Panel windows of the current tab.
-local function panel_windows()
-  local panel = require("iara.features.terminal.panel")
-  local wins = {}
-  for _, item in ipairs({ panel.shell, panel.agent }) do
-    local win = item:window()
-    if win then
-      table.insert(wins, win)
-    end
-  end
-  return wins
-end
-
 ---Rebuild the header of every panel window in the current tab.
 function M.refresh()
-  for _, win in ipairs(panel_windows()) do
-    M.decorate(win)
+  for _, win in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+    if vim.w[win][M.MARK] then
+      M.decorate(win)
+    end
   end
 end
 
@@ -368,10 +379,17 @@ local function on_buf_win_enter()
     return
   end
   local panel = require("iara.features.terminal.panel")
-  if panel.containing(win) then
+  if panel.containing(win) or panel.is_split(win) then
     M.decorate(win)
   else
     M.clear(win)
+  end
+end
+
+local function on_input_mode_changed()
+  local win = vim.api.nvim_get_current_win()
+  if vim.w[win][M.MARK] then
+    M.decorate(win)
   end
 end
 
@@ -406,6 +424,11 @@ function M.setup()
     callback = M.refresh,
   })
   autocmd("BufWinEnter", { group = group, callback = on_buf_win_enter })
+  autocmd("ModeChanged", {
+    group = group,
+    pattern = { "t:*", "*:t" },
+    callback = on_input_mode_changed,
+  })
   autocmd("ColorScheme", { group = group, callback = link_fallbacks })
   link_fallbacks()
 end

@@ -791,6 +791,12 @@ local spec = require("iara.plugins.which_key")
 spec.config(nil, spec.opts)
 ]]
 
+local function in_terminal_mode(mode)
+  return wait_for(function(c)
+    return c:lua("return vim.api.nvim_get_mode().mode") == mode
+  end)
+end
+
 T["leader opens real pickers from the Iara terminal panel"] = function()
   local file = lua_file()
   local target = "terminal-shortcut-target.txt"
@@ -799,32 +805,31 @@ T["leader opens real pickers from the Iara terminal panel"] = function()
   local snacks = pinned_plugin("folke/snacks.nvim")
   start({ file = file, before = TERMINAL_SHORTCUTS:format(which_key, snacks) })
   wait_file_screen()
-  local function in_mode(mode)
-    return wait_for(function(c)
-      return c:lua("return vim.api.nvim_get_mode().mode") == mode
-    end)
-  end
   child:input("<F7>")
-  eq(in_mode("t"), true)
+  eq(in_terminal_mode("nt"), true)
   eq(
     child:lua([[return require("iara.core.root").resolve(0).path]]),
     vim.fs.dirname(file)
   )
-  child:input("<F8>")
-  eq(in_mode("nt"), true)
   child:input("<Space>")
   eq(has(child:wait_screen("Esc close"), "Esc close"), true)
   child:input("ff")
   local screen = child:wait_screen(target)
   assert(has(screen, "Find files") and has(screen, target), screen)
   child:input("<Esc>")
-  eq(in_mode("nt"), true)
+  eq(in_terminal_mode("nt"), true)
   child:input("<Space>tl")
   eq(has(child:wait_screen("choose"), "Terminal"), true)
   child:input("<Esc>")
-  eq(in_mode("nt"), true)
+  eq(in_terminal_mode("nt"), true)
+  child:input("<Space>tn")
+  local opened = child:wait_screen("Terminal 2 · sh")
+  assert(has(opened, "Terminal 2 · sh"), opened)
+  eq(in_terminal_mode("nt"), true)
   child:input("i")
-  eq(in_mode("t"), true)
+  eq(in_terminal_mode("t"), true)
+  child:input([[<C-\><C-n>]])
+  eq(in_terminal_mode("nt"), true)
 end
 
 -- Defines the real :IaraFiles over the pinned snacks.nvim.

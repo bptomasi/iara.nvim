@@ -106,9 +106,17 @@ T["without agents the mappings search, open terminals, navigate"] = function()
   editor:input("<F7>")
   local running = [[
     local main = require("iara.features.terminal.registry").list()[1]
-    return main ~= nil and main.status == "running"
+    return main ~= nil and main.status == "running" and vim.fn.mode(1) == "nt"
   ]]
   eq(editor:wait(running), true)
+  editor:input("<Space>tn")
+  local new_shell = [[
+    local records = require("iara.features.terminal.registry").list()
+    local shell = records[2]
+    return shell and shell.role == "shell" and shell.bufnr == vim.fn.bufnr()
+      and vim.fn.mode(1) == "nt"
+  ]]
+  eq(editor:wait(new_shell), true)
 end
 
 T["Space d opens the parent directory before the mapping timeout"] = function()

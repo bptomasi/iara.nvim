@@ -1,8 +1,7 @@
 --- Terminal mappings.
 ---
---- Normal mode gets F7 and the `Space t` group. Terminal input gets F8
---- to go to Normal mode. Iara-owned terminals also get F7 and window
---- navigation during input.
+--- Normal mode gets F7 and the `Space t` group. Iara-owned terminals
+--- also get F7 and window navigation during input.
 --- Leader keys, Esc, Ctrl+c, and Ctrl+\ Ctrl+n keep their native
 --- behavior. A `config.keymaps` entry for the same "<mode> <lhs>"
 --- (a replacement or `false`) wins over these defaults.
@@ -15,7 +14,7 @@ local M = {}
 ---@field desc string
 
 ---@type IaraTerminalMapping[]
-M.GLOBAL = {
+M.NORMAL = {
   {
     mode = "n",
     lhs = "<F7>",
@@ -64,12 +63,6 @@ M.GLOBAL = {
     action = "toggle_position",
     desc = "Move terminal panel bottom/side",
   },
-  {
-    mode = "t",
-    lhs = "<F8>",
-    action = "exit_input",
-    desc = "Leave terminal input",
-  },
 }
 
 ---@type IaraTerminalMapping
@@ -114,12 +107,12 @@ local function rhs(terminal, mapping)
   end
 end
 
----Define the global mappings unless `config.keymaps` names them.
+---Define the normal mappings unless `config.keymaps` names them.
 ---@param terminal table The `iara.features.terminal` module.
 ---@param keymaps table<string, any>? `config.keymaps`.
 function M.setup(terminal, keymaps)
   user_keymaps = type(keymaps) == "table" and keymaps or {}
-  for _, mapping in ipairs(M.GLOBAL) do
+  for _, mapping in ipairs(M.NORMAL) do
     if not user_owns(mapping.mode, mapping.lhs) then
       vim.keymap.set(mapping.mode, mapping.lhs, rhs(terminal, mapping), {
         desc = mapping.desc,
