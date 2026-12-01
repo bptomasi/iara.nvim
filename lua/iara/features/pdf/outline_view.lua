@@ -1,7 +1,6 @@
 --- Centered PDF table of contents sized like the file picker's results.
 local api = vim.api
 local float = require("iara.core.float")
-local icons = require("iara.core.icons")
 local layout = require("iara.features.picker.layout")
 local modal = require("iara.features.picker.modal")
 local outline = require("iara.features.pdf.outline")
@@ -64,10 +63,11 @@ end
 
 local function icon_for(state, id)
   if not state.entries[id].branch then
-    return icons.KINDS.File, "IaraSearchDir"
+    return "◦", "IaraSearchDir"
   end
   local expanded = state.expanded[id] or state.matches
-  return expanded and "▾" or "▸", "Directory"
+  -- Nerd Font's chevron-down and chevron-right share the same cell width.
+  return expanded and "\u{f0140}" or "\u{f0142}", "Directory"
 end
 
 local function row_text(state, id)
