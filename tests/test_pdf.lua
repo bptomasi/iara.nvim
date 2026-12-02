@@ -535,6 +535,53 @@ graphical["reuses page one and batches adjacent pages while idle"] = function()
   eq(vim.fn.readfile(renders)[2], "1 1")
 end
 
+graphical["fits the raster to a smaller terminal viewport"] = function()
+  child.o.lines = 24
+  open()
+  wait_drawings(function(items)
+    return #items == 1
+  end)
+  eq(vim.fs.basename(drawings()[1].path):match("^page%-1%-(%d+)"), "768")
+end
+
+local function wait_counter(page, count)
+  wait_drawings(function()
+    return child.lua_get("vim.w.iara_pdf_page")
+      == (" %d/%d "):format(page, count)
+  end)
+end
+
+graphical["warms and retains both document ends for gg and G"] = function()
+  child.lua([[
+    vim.env.IARA_TEST_PDF_PAGES = "40"
+    local graphics = require("iara.features.pdf.graphics")
+    graphics.virtual_scroll = function() return true end
+    graphics.warm = function(path)
+      if vim.fs.basename(path):match("^page%-40%-") then
+        _G.last_page_warm = true
+      end
+    end
+  ]])
+  open()
+  wait_counter(1, 40)
+  wait_drawings(function()
+    return child.lua_get("_G.last_page_warm == true")
+  end)
+  for _, page in ipairs({ 8, 16, 24, 32 }) do
+    child.type_keys(page .. "G")
+    wait_counter(page, 40)
+  end
+  child.type_keys("G")
+  wait_counter(40, 40)
+  child.type_keys("gg")
+  wait_counter(1, 40)
+  local rendered = vim.fn.readfile(vim.fs.dirname(file) .. "/renders.log")
+  local ends = vim.tbl_filter(function(line)
+    return line == "1 1" or line == "40 40"
+  end, rendered)
+  eq(ends, { "1 1", "40 40" })
+end
+
 graphical["a visible page supersedes a running Poppler batch"] = function()
   child.lua([[vim.env.IARA_TEST_PDF_SLOW_BATCH = "yes"]])
   open()
@@ -667,11 +714,11 @@ graphical["scrolling preloads pages before reaching them"] = function()
   local renders = vim.fs.dirname(file) .. "/renders.log"
   eq(
     vim.wait(3000, function()
-      return #vim.fn.readfile(renders) >= 3
+      return vim.list_contains(vim.fn.readfile(renders), "5 5")
     end, 10),
     true
   )
-  eq(vim.list_slice(vim.fn.readfile(renders), 1, 3), { "1 1", "2 4", "5 5" })
+  eq(vim.list_slice(vim.fn.readfile(renders), 1, 2), { "1 1", "2 4" })
 end
 
 graphical["scrolls across pages and reuses rasters"] = function()

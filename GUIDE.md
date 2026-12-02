@@ -764,7 +764,8 @@ The file picker previews the first page. Graphical viewing uses Poppler
 encodes visible Sixel bands directly, sharing a page-specific color
 palette across bands, and can fall back to `img2sixel` or ImageMagick.
 Kitty and Ghostty use the Kitty graphics protocol. The viewer
-renders visible pages and preloads adjacent ones. With text-only
+renders visible pages first, then preloads neighbors and the document
+ends so page jumps can reuse them. With text-only
 viewing, the picker uses `pdftotext` and `j` and `k` move by page in the
 viewer. The table of contents uses `pdftohtml`. Poppler's commands are
 in `poppler-utils` on Debian and Ubuntu.

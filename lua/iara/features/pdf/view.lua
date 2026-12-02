@@ -15,6 +15,7 @@ local api = vim.api
 local M = {}
 local CACHE_PAGES = 6
 local CACHE_BYTES = 24 * 1024 * 1024
+local ENDPOINT_PREFETCH_DELAY_MS = 200
 local refresh
 local go
 local zoom_step = 25
@@ -203,7 +204,7 @@ local function slot_size(view, slot)
     math.max(slot.width * view.cell_width, slot.height * view.cell_height)
   return math.min(
     geometry.raster_limit,
-    math.max(1024, math.ceil(longest / 256) * 256)
+    math.max(768, math.ceil(longest / 256) * 256)
   )
 end
 
@@ -348,6 +349,11 @@ local function load_page(view, page, optional, size)
   )
 end
 
+local function keep_endpoint(view, entry)
+  return (entry.page == 1 or entry.page == view.info.count)
+    and entry.bytes <= CACHE_BYTES / 3
+end
+
 local function update_cache(view, wanted)
   local entries = {}
   for page, entry in pairs(view.rasters) do
@@ -358,6 +364,10 @@ local function update_cache(view, wanted)
     end
   end
   table.sort(entries, function(a, b)
+    local first, second = keep_endpoint(view, a), keep_endpoint(view, b)
+    if first ~= second then
+      return first
+    end
     return a.touched > b.touched
   end)
   local bytes = 0
@@ -957,6 +967,24 @@ local function collect_neighbors(adjacent, pane, before, after, backward)
   append(backward and after or before, not backward)
 end
 
+local function prepare_endpoints(view, win, add)
+  if not view.prefetch_endpoints or view.zoom_at or scroll_delay(view) > 0 then
+    return
+  end
+  local pane = window_layout(view, win)
+  for _, page in ipairs({ 1, view.info.count }) do
+    if not view.slots[page] then
+      local slot = pane.pages[page]
+      if view.rasters[page] then
+        slot.offset = scrollbar.offset(slot.width, slot.visible_width, pane.pan)
+        warm_next(view, { page = page, slot = slot, backward = false })
+      else
+        add(page, slot, false)
+      end
+    end
+  end
+end
+
 local function draw_visible(view, windows, queue, add)
   local adjacent = {}
   for _, win in ipairs(windows) do
@@ -972,6 +1000,7 @@ local function draw_visible(view, windows, queue, add)
       next_neighbor = next_neighbor or neighbor
     end
   end
+  prepare_endpoints(view, windows[1], add)
   return visible_count, next_neighbor
 end
 
@@ -1580,6 +1609,11 @@ local function start(view, info, err, initial_page)
     end)
     virtual_keys(view)
   end
+  -- Let the initial page and its neighbors take the first render slots.
+  vim.defer_fn(function()
+    view.prefetch_endpoints = true
+    enqueue(view)
+  end, ENDPOINT_PREFETCH_DELAY_MS)
   enqueue(view)
 end
 
