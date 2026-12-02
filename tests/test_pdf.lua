@@ -2065,6 +2065,15 @@ T["Sixel reuses pixels on repeated one-row scrolls at 31 px"] = function()
   eq(sent("\27P0;1;0q"), true)
 end
 
+T["Sixel trims a partial band before the retained scroll rows"] = function()
+  mock_scroll_compositor(33, false, false, true)
+  eq(sent("\27P0;0;0q"), true)
+  child.lua("_G.shift_pdf(1)")
+  child.lua("_G.shift_pdf(-1)")
+  eq(sent("\27[1T\27[r"), true)
+  eq(sent('\27[1;2H\27P0;1;0q"1;1;40;33'), true)
+end
+
 T["Sixel sends a smaller aligned strip during downward scrolling"] = function()
   local data = require("iara.features.pdf.sixel_data")
   local scroll = require("iara.features.pdf.sixel_scroll")
@@ -2108,6 +2117,7 @@ T["Sixel repacks exact rows across a color band boundary"] = function()
   local raster = {
     width = 2,
     height = 12,
+    opaque = true,
     palette = "#1;2;100;0;0#2;2;0;0;100",
     bands = { "#1!2~", "#2!2~" },
   }
@@ -2121,6 +2131,8 @@ T["Sixel repacks exact rows across a color band boundary"] = function()
     '\27P0;1;0q"1;1;2;2#1;2;100;0;0#2;2;0;0;100#1!2B\27\\'
   )
   eq(data.pack_rows(frame, 0, 12), (data.pack(frame, 1, 2)))
+  local fragment = assert(data.fragment(frame, 4, 5, 0, 1))
+  eq(data.pack(fragment, 1, 1):sub(1, 9), '\27P0;1;0q"')
   eq(data.pack_rows(frame, 9, 4), nil)
 end
 
