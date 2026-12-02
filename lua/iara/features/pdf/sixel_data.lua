@@ -60,7 +60,14 @@ function M.capture(raster, first, last)
 end
 
 local function packet_parts(frame, pixels)
-  local header = ('\27P0;1;0q"1;1;%d;%d'):format(frame.raster.width, pixels)
+  -- Foot can skip rendering the covered text cells for opaque images.
+  local raster = frame.raster
+  local background = raster.opaque and 0 or 1
+  local header = ('\27P0;%d;0q"1;1;%d;%d'):format(
+    background,
+    raster.width,
+    pixels
+  )
   return { header, frame.raster.palette }
 end
 
@@ -210,7 +217,11 @@ function M.fragment(frame, source, height, left, right)
     index = index + 1
   end
   return {
-    raster = { width = right - left, palette = frame.raster.palette },
+    raster = {
+      width = right - left,
+      palette = frame.raster.palette,
+      opaque = frame.raster.opaque,
+    },
     first = 1,
     last = #bands,
     height = height,

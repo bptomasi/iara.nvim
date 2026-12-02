@@ -662,33 +662,41 @@ graphical["Foot uses the next page before the batch finishes"] = function()
   helpers.write_file(dir .. "/release-3", "ready")
 end
 
-graphical["a pending page does not stop scrolling the ready page"] = function()
-  child.lua([[
+local cold_scroll = MiniTest.new_set({ parametrize = { { true }, { false } } })
+graphical["cold scroll"] = cold_scroll
+
+cold_scroll["keeps the last complete viewport"] = function(virtual)
+  child.lua(
+    [[
     vim.env.IARA_TEST_PDF_STREAM_BATCH = "yes"
+    local virtual = ...
     require("iara.features.pdf.graphics").virtual_scroll = function()
-      return true
+      return virtual
     end
-  ]])
+  ]],
+    { virtual }
+  )
   open()
   wait_drawings(function(items)
     return #items == 1
   end)
-  child.type_keys("5j")
-  wait_drawings(function(items)
-    return #items == 1
-      and child.lua_get([[
+  local function presented_top()
+    return child.lua_get([[
       (function()
         local _, topline = next(_G.preview_tops)
         return topline and topline()
       end)()
     ]])
-        == 6
-  end)
+  end
+  child.type_keys("2j")
+  child.type_keys("3j")
+  eq(#drawings(), 1)
+  eq(presented_top(), 1)
   local dir = vim.fs.dirname(file)
   helpers.write_file(dir .. "/release-2", "ready")
   helpers.write_file(dir .. "/release-3", "ready")
   wait_drawings(function(items)
-    return #items == 2
+    return #items == 2 and presented_top() == 6
   end)
 end
 
@@ -848,6 +856,43 @@ graphical["Sixel scroll and zoom leave the editor grid still"] = function()
   end)
   eq(child.lua_get("pdf_top()"), 5)
   eq(child.fn.line("w0"), 1)
+end
+
+graphical["terminal scrollback skips PDF frames"] = function()
+  open()
+  wait_drawings(function(items)
+    return #items > 0
+  end)
+  child.lua([[
+    vim.cmd("vnew")
+    _G.terminal_win = vim.api.nvim_get_current_win()
+    _G.terminal_job = vim.fn.jobstart({ "cat" }, { term = true })
+    vim.api.nvim_chan_send(_G.terminal_job, ("output\n"):rep(150))
+    assert(vim.wait(2000, function()
+      return vim.api.nvim_buf_line_count(0) >= 100
+    end, 20))
+  ]])
+  child.cmd("normal! G")
+  child.lua([[
+    local graphics = require("iara.features.pdf.graphics")
+    _G.frames, _G.terminal_scrolls = 0, 0
+    graphics.refresh = function() _G.frames = _G.frames + 1 end
+    vim.api.nvim_create_autocmd("WinScrolled", {
+      pattern = tostring(_G.terminal_win),
+      callback = function() _G.terminal_scrolls = _G.terminal_scrolls + 1 end,
+    })
+  ]])
+  child.cmd("normal! gg")
+  wait_drawings(function()
+    return child.lua_get("_G.terminal_scrolls > 0")
+  end)
+  eq(child.lua_get("_G.frames"), 0)
+  child.lua("vim.cmd.wincmd('p')")
+  child.lua("_G.frames = 0")
+  child.type_keys("2j")
+  wait_drawings(function()
+    return child.lua_get("_G.frames > 0")
+  end)
 end
 
 local function detail_path()
@@ -1329,7 +1374,6 @@ T["Kitty changes the placements around an overlapping window"] = function()
     local win = vim.api.nvim_get_current_win()
     local buf = vim.api.nvim_get_current_buf()
     local function measure()
-      kitty.refresh()
       assert(vim.wait(2000, function() return #frames > 0 end))
       local frame = table.remove(frames, 1)
       return select(2, frame:gsub("a=p,", "")), frame
@@ -1342,7 +1386,8 @@ T["Kitty changes the placements around an overlapping window"] = function()
     local float = vim.api.nvim_open_win(vim.api.nvim_create_buf(false, true),
       false, { relative = "editor", row = 2, col = 4, width = 5, height = 3 })
     local partial, clipped = measure()
-    vim.api.nvim_win_close(float, true)
+    vim.api.nvim_win_set_config(float, { hide = true })
+    vim.cmd.redraw()
     local restored, final = measure()
     picture:clear()
     return { first, partial, restored, clipped:find("a=t,", 1, true) == nil,
@@ -1772,17 +1817,17 @@ local function mock_pending_sixel_frame()
     vim.api.nvim_ui_send = function() _G.frames = (_G.frames or 0) + 1 end
     vim.api.nvim_set_decoration_provider = function() end
     local sixel = require("iara.features.pdf.sixel")
-    _G.page_drawn = function() return sixel.page_drawn(win, 1) end
-    local function picture(path, y)
+    _G.page_drawn = function() return sixel.page_drawn(win, 2) end
+    local function picture(path, y, top)
       local rect = { x = 1, y = y, width = 4, height = 1,
-        topline = function() return 1 end }
+        topline = function() return top end }
       return sixel.picture(path, win, 1, rect)
     end
-    local before = picture("before", 0)
+    local before = picture("before", 0, 1)
     vim.schedule(function()
       before.clear()
-      picture("ready", 0)
-      picture("pending", 2)
+      picture("ready", 0, 2)
+      picture("pending", 2, 2)
     end)
   ]])
 end
@@ -1927,10 +1972,17 @@ T["Sixel encodes grayscale and reuses color detection"] = function()
 end
 
 local SCROLL_COMPOSITOR = [[
-    local cell_height, highlight = ...
+    local cell_height, highlight, split, opaque = ...
     local api = vim.api
     local raster = { width = 40, height = 720, palette = "#0;2;100;100;100",
+      opaque = opaque,
       bands = vim.split(("#0!40~ "):rep(120), " ", { trimempty = true }) }
+    if split then
+      for i = 22, 25 do
+        raster.bands[i] = "#0!40~$#1!30?!10~"
+      end
+      vim.cmd("vnew")
+    end
     package.loaded["iara.features.pdf.sixel_cache"] = {
       want = function() end, drop = function() end,
       hold = function() end, release = function() end,
@@ -1967,8 +2019,11 @@ local SCROLL_COMPOSITOR = [[
     })
 ]]
 
-local function mock_scroll_compositor(cell_height, highlight)
-  child.lua(SCROLL_COMPOSITOR, { cell_height or 18, highlight or false })
+local function mock_scroll_compositor(cell_height, highlight, split, opaque)
+  child.lua(
+    SCROLL_COMPOSITOR,
+    { cell_height or 18, highlight or false, split or false, opaque or false }
+  )
 end
 
 local function sent(fragment)
@@ -2096,6 +2151,25 @@ T["Sixel leaves overlays and side-by-side splits in place"] = function()
   ]])
   eq(sent("\27[2S\27[r"), false)
   eq(sent("\27P0;1;0q"), true)
+end
+
+T["Sixel scroll repaints only changed rows next to another window"] = function()
+  mock_scroll_compositor(31, false, true)
+  local initial = child.lua_get("#_G.last_frame")
+  child.lua("_G.shift_pdf(1)")
+  eq(sent("\27[1S\27[r"), false)
+  eq(sent("\27[4;2;5;5$z"), true)
+  eq(sent('q"1;1;40;62'), true)
+  eq(child.lua_get("#_G.last_frame") < initial / 2, true)
+  child.lua("_G.shift_pdf(-1)")
+  eq(sent("\27[4;2;5;5$z"), true)
+end
+
+T["Opaque Sixel replaces an equal-sized window slice directly"] = function()
+  mock_scroll_compositor(18, true, true, true)
+  child.lua("_G.shift_pdf(1)")
+  eq(sent("\27P0;0;0q"), true)
+  eq(sent("$z"), false)
 end
 
 T["Sixel enlarges the page and encodes only the center columns"] = function()

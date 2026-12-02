@@ -240,6 +240,7 @@ local function store(entry, task, result, full)
       width = result.width,
       height = result.height,
       palette = result.palette,
+      opaque = result.opaque,
       bands = {},
     }
     entry.bytes = #result.palette

@@ -2,6 +2,7 @@
 --- scrolling only repaints page pixels and clears exposed blank cells.
 local cache = require("iara.features.pdf.sixel_cache")
 local data = require("iara.features.pdf.sixel_data")
+local diff = require("iara.features.pdf.sixel_diff")
 local geometry = require("iara.features.pdf.geometry")
 local overlay_paint = require("iara.features.pdf.sixel_overlay")
 local scroll = require("iara.features.pdf.sixel_scroll")
@@ -219,20 +220,34 @@ local function paint_marks(out, slice, boxes)
   end
 end
 
+local function covers_slice(new, old)
+  return new
+    and new.frame.raster.opaque
+    and not old.source
+    and new.row == old.row
+    and new.col == old.col
+    and new.frame.raster.width == old.frame.raster.width
+    and #new.frame.bands == #old.frame.bands
+end
+
 local function paint_region(out, region, old, strips)
   if strips then
-    out[#out + 1] = strips
+    if strips ~= "" then
+      out[#out + 1] = strips
+    end
     return
   end
   -- Foot removes the old Sixel cells here, including short edge bands.
   -- Erase and paint are sent in the same synchronized terminal update.
-  for _, slice in ipairs(old and old.slices or {}) do
-    out[#out + 1] = ("\27[%d;%d;%d;%d$z"):format(
-      slice.row,
-      slice.col,
-      slice.row + slice.rows - 1,
-      slice.col + slice.cols - 1
-    )
+  for i, slice in ipairs(old and old.slices or {}) do
+    if not covers_slice(region.slices[i], slice) then
+      out[#out + 1] = ("\27[%d;%d;%d;%d$z"):format(
+        slice.row,
+        slice.col,
+        slice.row + slice.rows - 1,
+        slice.col + slice.cols - 1
+      )
+    end
   end
   for _, slice in ipairs(region.slices) do
     local frame = slice.frame
@@ -391,14 +406,10 @@ end
 local function keep_previous_frame(region, before)
   -- Replacing only the ready slices can expose an unrendered page as a
   -- black rectangle. Keep the whole previous frame until every slice fits.
-  if
-    region.waiting
-    and before
-    and not before.preview
-    and (#region.slices == 0 or region.document == before.document)
-  then
+  if region.waiting and before and not before.preview then
     region.document = before.document
     region.slices = before.slices
+    region.bar = before.bar
   end
 end
 
@@ -407,11 +418,12 @@ local function scroll_pages(win, before, region)
     not before
     or not region.document
     or before.document == region.document
-    or region.col ~= 1
-    or region.width ~= vim.o.columns
     or vim.fn.pumvisible() == 1
   then
     return
+  end
+  if region.col ~= 1 or region.width ~= vim.o.columns then
+    return diff.update(before, region)
   end
   local viewport = {
     row = region.row,
@@ -475,7 +487,7 @@ local function update_region(out, win, region, before, repair)
     -- Keep the actual pixel offset of the image already on the terminal.
     region.slices = before.slices
   end
-  if region.bar and (repaint or bar_changed) then
+  if region.bar and (repair or bar_changed) then
     paint_scrollbar(out, region)
   end
   return repair or (not same and region.preview)

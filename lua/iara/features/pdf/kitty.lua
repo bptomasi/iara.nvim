@@ -5,9 +5,10 @@ local protocol = require("iara.features.pdf.kitty_protocol")
 local api = vim.api
 
 local M = {}
-local pictures, outgoing = {}, {}
+local pictures, outgoing, windows = {}, {}, {}
 local next_placement = 0
 local pending, registered, exiting = false, false, false
+local changed, has_layers = false, false
 
 local function screen_for(win, screens, layers)
   if screens[win] ~= nil then
@@ -45,14 +46,15 @@ local function picture_bounds(picture, screens, layers)
     return
   end
   local rect = picture.rect
+  local top = rect.topline and rect.topline() or screen.top
   local page = {
-    row = screen.row + rect.y - (rect.preview and 0 or screen.top - 1),
+    row = screen.row + rect.y - (rect.preview and 0 or top - 1),
     col = screen.col + rect.x,
     rows = rect.height,
     cols = rect.width,
   }
   local visible = geometry.intersection(page, screen)
-  return page, visible and geometry.uncovered(visible, screen.covered)
+  return page, visible and geometry.uncovered(visible, screen.covered), top
 end
 
 local function same_rect(a, b)
@@ -120,7 +122,7 @@ local function upload(picture, out)
 end
 
 local function update(picture, screens, layers, out)
-  local page, parts = picture_bounds(picture, screens, layers)
+  local page, parts, top = picture_bounds(picture, screens, layers)
   parts = parts or {}
   if #parts > 0 and not upload(picture, out) then
     return
@@ -137,7 +139,7 @@ local function update(picture, screens, layers, out)
     out[#out + 1] = erase_placement(picture, index)
   end
   picture.page, picture.parts, picture.revision = page, parts, revision
-  picture.drawn_top = #parts > 0 and screens[picture.win].top or nil
+  picture.drawn_top = #parts > 0 and top or nil
 end
 
 --- Whether the visible placements have been updated for this viewport.
@@ -154,6 +156,7 @@ function M.refresh()
     pending = false
     local out, screens = outgoing, {}
     local layers = geometry.layered_windows()
+    has_layers = #layers > 0
     outgoing = {}
     for picture in pairs(pictures) do
       update(picture, screens, layers, out)
@@ -166,12 +169,34 @@ function M.refresh()
   end)
 end
 
+local function watch_redraws()
+  api.nvim_set_decoration_provider(api.nvim_create_namespace("iara.kitty"), {
+    on_start = function()
+      changed = false
+      return next(windows) ~= nil
+    end,
+    on_win = function(_, win)
+      changed = changed
+        or windows[win] ~= nil
+        or api.nvim_win_get_config(win).relative ~= ""
+      return false
+    end,
+    on_end = function()
+      -- A hidden float may disappear without visiting its window again.
+      if changed or has_layers then
+        M.refresh()
+      end
+    end,
+  })
+  api.nvim_create_autocmd({ "WinNew", "WinClosed", "WinResized", "TabEnter" }, {
+    callback = M.refresh,
+  })
+end
+
 local function register()
   if not registered then
     registered = true
-    api.nvim_set_decoration_provider(api.nvim_create_namespace("iara.kitty"), {
-      on_end = M.refresh,
-    })
+    watch_redraws()
     api.nvim_create_autocmd("TermResponse", {
       callback = function(args)
         if args.data and images.missing(args.data.sequence) then
@@ -210,6 +235,7 @@ function M.picture(path, win, buf, rect)
       return
     end
     pictures[self] = nil
+    windows[win] = windows[win] > 1 and windows[win] - 1 or nil
     for index in ipairs(self.parts) do
       outgoing[#outgoing + 1] = erase_placement(self, index)
     end
@@ -217,6 +243,7 @@ function M.picture(path, win, buf, rect)
     M.refresh()
   end
   pictures[picture] = true
+  windows[win] = (windows[win] or 0) + 1
   M.refresh()
   return picture
 end

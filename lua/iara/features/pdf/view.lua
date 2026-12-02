@@ -213,8 +213,10 @@ local function raster_size(view, page)
 end
 
 local function adjacent_size(view, page)
-  -- Keep idle batches cheap at high zoom. Visible pages can sharpen later.
-  return math.min(1536, raster_size(view, page))
+  -- Render a smaller source when chasing a moving viewport. Idle refresh
+  -- promotes visible pages to the same resolution as a stationary jump.
+  local limit = scroll_delay(view) > 0 and 768 or 1536
+  return math.min(limit, raster_size(view, page))
 end
 
 local function discard(entry)
@@ -655,9 +657,9 @@ local function page_rect(view, win, page, slot, x, tile)
     scrollbar = pane and function()
       return pane.bar
     end or nil,
-    topline = view.virtual and function()
+    topline = function()
       return view.presented[win]
-    end or nil,
+    end,
     selection = function()
       return search_ui.marks(view, win, page)
     end,
@@ -724,7 +726,7 @@ local function set_page_counter(view, win, first)
   local counter = ("%s %d/%d "):format(mode, first, view.info.count)
   if vim.w[win].iara_pdf_page ~= counter then
     vim.w[win].iara_pdf_page = counter
-    vim.cmd.redrawstatus()
+    api.nvim__redraw({ win = win, statusline = true, flush = false })
   end
 end
 
@@ -831,13 +833,15 @@ local function visible_slots(view, win, pane, top, add)
   return first, last
 end
 
-local function have_raster(view, first, last)
+local function viewport_ready(view, pane, first, last, top)
   for page = first, last do
-    if view.rasters[page] then
-      return true
+    local slot = pane.pages[page]
+    local end_row = slot.row + slot.height - (view.virtual and 0 or 1)
+    if top <= end_row and not view.rasters[page] then
+      return false
     end
   end
-  return false
+  return true
 end
 
 local function prefetch_detail(view, pane, screen, win)
@@ -908,9 +912,8 @@ local function window_pages(view, win, pane, add)
   if selection then
     selection:visible(first, last)
   end
-  -- Keep the last frame during a cold jump. At a page boundary, move the
-  -- ready pages immediately while the incoming page is rendered.
-  if view.virtual and not have_raster(view, first, last) then
+  -- Keep requesting new pages while the last complete viewport stays up.
+  if not viewport_ready(view, pane, first, last, top) then
     return first - 1, last + 1
   end
   view.presented[win] = top
@@ -930,11 +933,14 @@ end
 
 local function visible_windows(view)
   local windows = {}
+  local tab = api.nvim_get_current_tabpage()
   local preferred = scroll_delay(view) > 0 and view.scroll_win
     or api.nvim_get_current_win()
-  for _, win in ipairs(api.nvim_tabpage_list_wins(0)) do
-    local config = api.nvim_win_get_config(win)
-    if config.relative == "" and api.nvim_win_get_buf(win) == view.buf then
+  for _, win in ipairs(vim.fn.win_findbuf(view.buf)) do
+    if
+      api.nvim_win_get_tabpage(win) == tab
+      and api.nvim_win_get_config(win).relative == ""
+    then
       if win == preferred then
         table.insert(windows, 1, win)
       else
@@ -1177,7 +1183,7 @@ end
 
 local function native_boxes(view, win, cell)
   local boxes = {}
-  local top = topline(view, win)
+  local top = view.presented[win] or topline(view, win)
   local bottom = top + api.nvim_win_get_height(win)
   local project = require("iara.features.pdf.selection_geometry")
   for page, picture in pairs(view.pictures[win] or {}) do
@@ -1285,7 +1291,7 @@ local function page_hit(view, win, mouse)
     return
   end
   local origin = content_origin(win)
-  local top = view.virtual and view.presented[win] or topline(view, win)
+  local top = view.presented[win] or topline(view, win)
   if not top then
     return
   end
@@ -2260,23 +2266,16 @@ local function watch_file(view)
   })
 end
 
-local function native_motion(view, args)
-  if view.virtual or args.event ~= "WinScrolled" then
-    return false
+local function native_motion(view)
+  -- WinScrolled can report several windows, with the terminal first.
+  local event = vim.v.event
+  for win in pairs(view.pictures) do
+    local change = event[tostring(win)]
+    if change and change.topline ~= 0 then
+      mark_motion(view, win, change.topline > 0 and 1 or -1)
+      return
+    end
   end
-  local win = tonumber(args.match)
-  local change = vim.v.event[args.match]
-  local rows = change and change.topline or 0
-  if
-    win
-    and rows ~= 0
-    and api.nvim_win_is_valid(win)
-    and api.nvim_win_get_buf(win) == view.buf
-  then
-    mark_motion(view, win, rows > 0 and 1 or -1)
-    return true
-  end
-  return false
 end
 
 local function watch(view)
@@ -2285,9 +2284,16 @@ local function watch(view)
   watch_page_address(view)
   watch_reading_colors(view)
   watch_file(view)
+  api.nvim_create_autocmd("WinScrolled", {
+    group = view.group,
+    callback = function()
+      if view.graphical and not view.virtual then
+        native_motion(view)
+      end
+    end,
+  })
   api.nvim_create_autocmd({
     "WinResized",
-    "WinScrolled",
     "WinEnter",
     "WinNew",
     "WinClosed",
@@ -2299,7 +2305,7 @@ local function watch(view)
       if args.event == "WinClosed" then
         close_pane(view, tonumber(args.match))
       end
-      if view.graphical and not native_motion(view, args) then
+      if view.graphical then
         enqueue(view)
       end
     end,

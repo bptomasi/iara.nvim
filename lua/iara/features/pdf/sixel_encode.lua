@@ -162,6 +162,7 @@ function M.start(entry, task, done, classify)
       width = entry.width,
       height = entry.height,
       palette = palette,
+      opaque = true, -- The PPM encoder fills each band with paper first.
       bands = vim.split(bands, "-", { plain = true }),
     }, false)
   end
