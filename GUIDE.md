@@ -572,9 +572,20 @@ source. For code, Iara looks for the original line near its recorded
 position. For PDFs, it opens the recorded page and scrolls to the excerpt
 when its position is available. Older records can still open their answer.
 
-Each question runs the CLI once, read-only and without tools (Claude
-Code with no tools and no MCP servers, Codex in its read-only sandbox),
-with your sign-in. Iara saves completed questions, answers and their
+Ask AI opens in the current project root, or the window's working
+directory outside a project. Ask it to read a file or explain how parts
+of the project connect. The CLI can read and search files on disk. Select
+text explicitly to include unsaved edits. The directory stays fixed for
+the conversation and is shown in the Session sidebar.
+
+Type `/model` and press Enter to select a model and reasoning effort for
+the next question. You can also open **Model and effort** with `Ctrl-g`
+or use the model row in the sidebar. The choice lasts for the open
+conversation. **CLI default** uses the provider's normal settings.
+
+Each question runs the CLI once with your sign-in. Codex uses its
+read-only sandbox. Claude uses its restricted file-reading tools.
+Iara saves completed questions, answers and their
 source labels in its local state directory. The selected excerpt stays
 in memory. Set `extras = { ai = { history = false } }` to stop saving new
 answers. Override the backend for `Space ai` and `:IaraAsk` with

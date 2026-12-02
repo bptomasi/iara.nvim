@@ -4,19 +4,9 @@
 --- Each backend runs the user's installed CLI once per question, with
 --- the question on stdin, and exits:
 ---
----   claude -p --output-format stream-json --verbose
----     --include-partial-messages --tools "" --strict-mcp-config
----     --disable-slash-commands --no-session-persistence
----   codex exec --sandbox read-only -c approval_policy="never"
----     --ephemeral --skip-git-repo-check --color never --json -
----
---- Claude Code gets no tools at all (`--tools ""`), no MCP servers but
---- those named on the command line (none), no slash commands, and keeps
---- no session on disk. Codex runs its commands in its read-only sandbox,
---- never asks for approval (it cannot be answered here, and "never"
---- refuses escalation instead of granting it), and keeps no session
---- files. Neither command contains a permission or sandbox bypass, and a
---- configured command that does is refused.
+--- Claude's restricted file tools can read and search the workspace.
+--- Codex uses its read-only shell sandbox and refuses escalation.
+--- Both run without persistent CLI sessions.
 local M = {}
 
 ---@class IaraAiBackend
@@ -35,8 +25,11 @@ M.BACKENDS = {
       "stream-json",
       "--verbose",
       "--include-partial-messages",
+      "--restricted",
       "--tools",
-      "",
+      "Read,Glob,Grep",
+      "--permission-mode",
+      "plan",
       "--strict-mcp-config",
       "--disable-slash-commands",
       "--no-session-persistence",
@@ -51,12 +44,13 @@ M.BACKENDS = {
       "read-only",
       "-c",
       'approval_policy="never"',
+      "-c",
+      "mcp_servers={}",
       "--ephemeral",
       "--skip-git-repo-check",
       "--color",
       "never",
       "--json",
-      "-",
     },
   },
 }
@@ -134,14 +128,30 @@ end
 ---executable) followed by the backend's read-only arguments.
 ---@param name "claude"|"codex"
 ---@param command string[]?
+---@param selection { model: string?, effort: string? }?
 ---@return string[]
-function M.argv(name, command)
+function M.argv(name, command, selection)
   local backend = M.BACKENDS[name]
   if not backend then
     error("iara.extras.ai.backend: unknown backend " .. tostring(name), 2)
   end
-  local argv = vim.deepcopy(command or backend.argv)
-  return vim.list_extend(argv, backend.args)
+  local argv =
+    vim.list_extend(vim.deepcopy(command or backend.argv), backend.args)
+  if selection and selection.model then
+    vim.list_extend(argv, { "--model", selection.model })
+  end
+  if selection and selection.effort then
+    if name == "codex" then
+      local value = vim.json.encode(selection.effort)
+      vim.list_extend(argv, { "-c", "model_reasoning_effort=" .. value })
+    else
+      vim.list_extend(argv, { "--effort", selection.effort })
+    end
+  end
+  if name == "codex" then
+    argv[#argv + 1] = "-"
+  end
+  return argv
 end
 
 -- Decoders ------------------------------------------------------------------

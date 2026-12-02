@@ -5,9 +5,8 @@
 --- `:'<,'>IaraAsk [question]` uses the same default as `Space ai`.
 ---
 --- This is an explicit request and response, separate from the agent
---- terminals: each question runs the CLI once, read-only and without
---- tools (see `iara.extras.ai.backend` for the exact argv), with the
---- question on stdin, and nothing is typed into any terminal or written
+--- terminals: each question runs the CLI once with read-only tools and
+--- the question on stdin. Nothing is typed into any terminal or written
 --- into any buffer. The excerpt is captured with the agent context rules
 --- (A2): its caps refuse instead of truncating.
 ---
@@ -146,11 +145,20 @@ local function location(snapshot)
 end
 
 local function project_dir(bufnr)
-  local ok, root = pcall(require, "iara.core.root")
-  if ok then
-    return root.resolve(bufnr).path
+  local root = require("iara.core.root").resolve(bufnr)
+  if root.provenance ~= "startup" then
+    return root.path
   end
-  return vim.uv.cwd()
+  return vim.fn.getcwd()
+end
+
+local function source_file(bufnr, cwd)
+  local name = vim.api.nvim_buf_get_name(bufnr)
+  if name == "" or vim.bo[bufnr].buftype ~= "" then
+    return nil
+  end
+  local path = vim.fs.relpath(cwd, vim.uv.fs_realpath(name) or name)
+  return path and vim.fn.strtrans(path) or nil
 end
 
 ---Browse saved answers and tuck away the active conversation on open.
@@ -173,9 +181,11 @@ end
 local function open_popup(context, excerpt, payload, requested)
   local name, command, unavailable = choose_backend(requested)
   local popup = require("iara.extras.ai.popup")
+  local cwd = project_dir(excerpt.bufnr)
   local conversation = require("iara.extras.ai.conversation").new({
     payload = payload,
-    cwd = project_dir(excerpt.bufnr),
+    cwd = cwd,
+    source_file = source_file(excerpt.bufnr, cwd),
     backend = name,
     command = command,
     timeout_ms = options.timeout_ms,

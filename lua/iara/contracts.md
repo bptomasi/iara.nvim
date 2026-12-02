@@ -1716,19 +1716,22 @@ function M.close() end
 function M.setup(config) end
 ```
 
-`iara.extras.ai.backend`: `argv(name, command?)` returns `command`
-(default the executable) followed by the one-shot arguments;
+`iara.extras.ai.backend`: `argv(name, command?, selection?)` returns
+`command` (default the executable) followed by the one-shot arguments
+and optional `selection.model` and `selection.effort` overrides;
 `unsafe_argument(argv)` returns the first refused argument (a superset of
 `iara.extras.agents.BYPASS_ARGUMENTS`); `decoder(name)` maps stdout lines
 to `{ text?, error? }`. The one-shot argv:
 
 - Claude: `claude -p --output-format stream-json --verbose
-  --include-partial-messages --tools "" --strict-mcp-config
-  --disable-slash-commands --no-session-persistence`: no tools, no MCP
+  --include-partial-messages --restricted --tools Read,Glob,Grep
+  --permission-mode plan --strict-mcp-config --disable-slash-commands
+  --no-session-persistence`: restricted file reads and search, no MCP
   servers, no slash commands, no session written.
 - Codex: `codex exec --sandbox read-only -c approval_policy="never"
-  --ephemeral --skip-git-repo-check --color never --json -`: commands
-  only in the read-only sandbox, escalations refused, no session files.
+  -c 'mcp_servers={}' --ephemeral --skip-git-repo-check --color never
+  --json -`: commands only in the read-only sandbox, escalations
+  refused, no session files.
 
 Visual `<leader>ai` and `:[range]IaraAsk [question]` use the configured
 backend, or try Codex then Claude. Visual `<leader>ac` selects Claude
@@ -1736,8 +1739,13 @@ directly and reports when it is unavailable. The selection is
 captured with A2 (its caps refuse) and formatted once; the snapshot is
 retained until the popup closes. Each question runs the CLI once through
 `iara.core.proc` (tag "iara-ai", deadline `extras.ai.timeout_ms`,
-default 180 s; stdout 4 MiB, 1 MiB per line) with stdin = instructions,
-the A2 payload, the finished turns, and the question. Limits refuse:
+default 180 s; stdout 4 MiB, 1 MiB per line). The conversation captures
+the project's root or the window's working directory outside a project.
+The stdin includes instructions, workspace metadata, the A2 payload,
+the finished turns, and the question. `/model` in the composer opens a
+local model and effort picker and applies the choice to future turns.
+The command consumes no turn. Codex model choices come from the CLI's
+catalog, with manual IDs available when lookup fails. Limits refuse:
 question 16 KiB, request 256 KiB, 8 questions per popup, answer 256 KiB
 (stops the process). `extras.ai.backend` is "claude" or "codex".
 `extras.ai.argv` replaces the command for that backend before the

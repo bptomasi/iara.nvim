@@ -207,9 +207,9 @@ local function even(value)
 end
 
 local function preferred_size(columns, rows, sidebar_width)
-  local width = even(math.min(math.max(math.floor(columns * 0.46), 54), 72))
+  local width = even(math.min(math.max(math.floor(columns * 0.50), 56), 84))
   width = math.min(width, columns - 4)
-  local total = math.min(math.max(math.floor(rows * 0.45), 14), 23, rows - 4)
+  local total = math.min(math.max(math.floor(rows * 0.52), 16), 28, rows - 4)
   if sidebar_width > 0 then
     width = math.min(width, columns - sidebar_width - 22)
   end
@@ -530,6 +530,14 @@ end
 
 -- Actions ---------------------------------------------------------------
 
+local function cancel_model_picker(popup)
+  local picker = popup.model_picker
+  popup.model_picker = nil
+  if picker and picker.job then
+    picker.job:cancel("Ask AI model picker closed")
+  end
+end
+
 ---Close the workspace, cancel the request, and run `on_close` once.
 ---@param popup IaraAiPopup
 function M.close(popup)
@@ -542,6 +550,7 @@ function M.close(popup)
     api.nvim_del_augroup_by_id(popup.group)
   end
   stop_spinner(popup)
+  cancel_model_picker(popup)
   conversation.cancel(popup.conversation)
   sidebar.close(popup)
   for _, win in ipairs({ popup.input_win, popup.win }) do
@@ -578,10 +587,48 @@ local function on_done(popup, turn)
   end
 end
 
+local function focus_input(popup)
+  api.nvim_set_current_win(popup.input_win)
+  vim.cmd.startinsert({ bang = true })
+end
+
+local function open_models(popup)
+  if popup.model_picker then
+    return
+  end
+  vim.cmd.stopinsert()
+  local picker = {}
+  popup.model_picker = picker
+  picker.job = require("iara.extras.ai.models").pick(
+    popup.conversation,
+    function()
+      return popup.model_picker == picker
+    end,
+    function(selection)
+      popup.model_picker = nil
+      if selection then
+        local chat = popup.conversation
+        chat.model, chat.effort = selection.model, selection.effort
+        sidebar.render(popup)
+      end
+      vim.schedule(function()
+        if not popup.closed and not popup.hidden then
+          focus_input(popup)
+        end
+      end)
+    end
+  )
+end
+
 ---Send the question typed in the input window.
 ---@param popup IaraAiPopup
 function M.submit(popup)
   local question = draft(popup)
+  if question == "/model" then
+    api.nvim_buf_set_lines(popup.input_buf, 0, -1, false, {})
+    hint(popup)
+    return open_models(popup)
+  end
   if popup.unavailable then
     notice(popup, "✗ " .. popup.unavailable, "IaraAskError")
     return
@@ -645,11 +692,6 @@ local function copy_transcript(popup)
   copy_text(table.concat(parts, "\n\n"), "conversation")
 end
 
-local function focus_input(popup)
-  api.nvim_set_current_win(popup.input_win)
-  vim.cmd.startinsert({ bang = true })
-end
-
 local function editor_window(win)
   return win
     and api.nvim_win_is_valid(win)
@@ -685,6 +727,7 @@ function M.hide(popup)
   if api.nvim_win_get_tabpage(popup.win) ~= api.nvim_get_current_tabpage() then
     return
   end
+  cancel_model_picker(popup)
   popup.hidden = true
   api.nvim_win_set_config(popup.input_win, { hide = true })
   api.nvim_win_set_config(popup.win, { hide = true })
@@ -806,7 +849,9 @@ local function switch_backend(popup, requested)
   if err then
     return vim.notify("Iara: " .. err, vim.log.levels.WARN)
   end
+  cancel_model_picker(popup)
   popup.conversation.backend, popup.conversation.command = name, command
+  popup.conversation.model, popup.conversation.effort = nil, nil
   popup.title = require("iara.extras.ai.backend").BACKENDS[name].title
   popup.unavailable = nil
   popup.notices = {}
@@ -824,6 +869,7 @@ local function actions(popup)
     transcript = copy_transcript,
     excerpt = toggle_excerpt,
     backend = switch_backend,
+    model = open_models,
     follow = toggle_follow,
     session = sidebar.focus,
     history = popup.open_history and open_history or nil,
@@ -838,6 +884,7 @@ end
 local function setup_sidebar(popup)
   sidebar.setup(popup, {
     actions = actions,
+    model = open_models,
     follow = toggle_follow,
     context = show_context,
     jump = jump_answer,

@@ -20,9 +20,11 @@ M.LIMITS = {
 }
 
 local INSTRUCTIONS = table.concat({
-  "You are answering a question from a Neovim user. Use the selection",
-  "when supplied. Answer in concise Markdown. Do not modify files or run",
-  "commands; the answer is shown in a small popup.",
+  "You are answering a question from a Neovim user. Use the supplied",
+  "selection and inspect relevant files in the workspace as needed.",
+  "Use tools only to read, list, or search files. Do not edit files,",
+  "run project code, or access files outside the workspace.",
+  "Answer in concise Markdown. Cite file paths and lines when useful.",
 }, "\n")
 
 ---@class IaraAiTurn
@@ -35,6 +37,9 @@ local INSTRUCTIONS = table.concat({
 ---@class IaraAiConversation
 ---@field payload string? Formatted excerpt (A2), when one was selected.
 ---@field cwd string Absolute working directory of the CLI.
+---@field source_file string? Workspace-relative path of the originating file.
+---@field model string? Model override for subsequent answers.
+---@field effort string? Reasoning effort override for subsequent answers.
 ---@field backend "claude"|"codex"
 ---@field command string[] Command before the one-shot arguments.
 ---@field timeout_ms integer
@@ -82,6 +87,13 @@ end
 ---@return IaraError|nil err Code "too_large".
 function M.request_text(conversation, question)
   local parts = { INSTRUCTIONS }
+  if conversation.cwd then
+    parts[#parts + 1] = "Workspace directory: "
+      .. vim.fn.strtrans(conversation.cwd)
+  end
+  if conversation.source_file then
+    parts[#parts + 1] = "File open in the editor: " .. conversation.source_file
+  end
   if conversation.payload then
     parts[#parts + 1] = conversation.payload
   end
@@ -243,7 +255,8 @@ function M.ask(conversation, question, handlers)
   }
   table.insert(conversation.turns, turn)
   local stderr = {}
-  local argv = backend.argv(conversation.backend, conversation.command)
+  local argv =
+    backend.argv(conversation.backend, conversation.command, conversation)
   conversation.job = proc.spawn(argv, {
     cwd = conversation.cwd,
     stdin = stdin,

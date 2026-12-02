@@ -90,6 +90,7 @@ local function items(popup, handlers)
     handlers.follow,
   }
   result[#result + 1] = { "Current session", handlers.session }
+  result[#result + 1] = { "Model and effort", handlers.model }
   result[#result + 1] = { "Back to editor", handlers.editor }
   if handlers.history then
     result[#result + 1] = { "Search saved history", handlers.history }

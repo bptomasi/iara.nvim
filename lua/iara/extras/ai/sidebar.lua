@@ -52,9 +52,28 @@ local function add_context(popup, rows, handlers)
   add(rows, "", nil)
 end
 
+local function workspace(popup, rows, handlers)
+  local chat = popup.conversation
+  if not chat.cwd then
+    return
+  end
+  local directory = vim.fs.basename(chat.cwd)
+  add(rows, "Workspace", "IaraAskSection")
+  add(
+    rows,
+    vim.fn.strtrans(directory ~= "" and directory or chat.cwd),
+    "IaraAskSidebarSource"
+  )
+  add(rows, chat.model or "Model · CLI default", nil, handlers.model)
+  if chat.effort then
+    add(rows, "Effort · " .. chat.effort, "IaraAskMeta")
+  end
+end
+
 local function entries(popup)
   local rows = {}
   local handlers = popup.sidebar.handlers
+  workspace(popup, rows, handlers)
   local has_context = #popup.excerpt > 0
   if has_context then
     add_context(popup, rows, handlers)

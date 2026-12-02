@@ -17,15 +17,24 @@ local embedded = nil
 -- builtins are used, since PATH holds nothing else.
 local FAKE = [[#!/bin/sh
 log=$FAKE_LOG
+if [ "$1 $2" = "debug models" ]; then
+  printf '%s\n' '{"models":[{"slug":"mock-sol","display_name":"Mock Sol",'
+  printf '%s\n' '"visibility":"list","supported_reasoning_levels":['
+  printf '%s\n' '{"effort":"low"},{"effort":"high"}]},'
+  printf '%s\n' '{"slug":"hidden-model","visibility":"hide"}]}'
+  exit 0
+fi
 : > "$log.argv"
 for arg in "$@"; do printf '[%s]\n' "$arg" >> "$log.argv"; done
 /bin/cat > "$log.stdin"
+pwd > "$log.cwd"
 echo $$ > "$log.pid"
 delta() {
   printf '{"type":"stream_event","event":{"type":"content_block_delta",'
   printf '"delta":{"type":"text_delta","text":"%s"}}}\n' "$1"
 }
 case "$FAKE_MODE" in
+  read) /bin/cat reference.txt; exit $? ;;
   hang) exec /bin/sleep 30 ;;
   fail) echo "boom: model unavailable" >&2; exit 3 ;;
   auth)
@@ -190,8 +199,11 @@ local CLAUDE_ARGS = {
   "stream-json",
   "--verbose",
   "--include-partial-messages",
+  "--restricted",
   "--tools",
-  "",
+  "Read,Glob,Grep",
+  "--permission-mode",
+  "plan",
   "--strict-mcp-config",
   "--disable-slash-commands",
   "--no-session-persistence",
@@ -203,6 +215,8 @@ local CODEX_ARGS = {
   "read-only",
   "-c",
   'approval_policy="never"',
+  "-c",
+  "mcp_servers={}",
   "--ephemeral",
   "--skip-git-repo-check",
   "--color",
@@ -297,6 +311,7 @@ T["resizes all Ask AI panes by the bottom corner and by keys"] = function()
   open_embedded_session()
   match(embedded:wait_screen("Ask Codex"), "Ask Codex  sample%.lua:2%-3")
   local initial = embedded_bounds()
+  eq({ initial.width, initial.height }, { 89, 18 })
   local _, side_left = unpack(embedded_sidebar())
   local row = initial.row + initial.height - 1
   local col = initial.col + initial.width - 1
@@ -401,7 +416,7 @@ T["streams a Claude answer from a read-only one-shot run"] = function()
   ask_lines("What does it do?", " ac")
   eq(argv_of(log), CLAUDE_ARGS)
   local stdin = wait_file(log .. ".stdin")
-  match(stdin, "Do not modify files")
+  match(stdin, "Use tools only to read, list, or search files%. Do not edit")
   match(stdin, "Selection: linewise, lines 2%-3%.")
   match(stdin, "```lua\nfunction M%.add%(a, b%)\n  return a %+ b\n```")
   match(stdin, "Question:\nWhat does it do%?\n$")
@@ -681,6 +696,7 @@ T["draws one straight frame split by the question"] = function()
   start()
   child.o.columns, child.o.lines = 120, 35
   ask_lines("Explain")
+  eq(run("return wait_status(1, 'done')"), "done")
   local borders = run([[
     local popup = ai.current()
     local prompt = vim.api.nvim_win_get_config(popup.input_win)
@@ -945,6 +961,137 @@ T["Normal Ask AI opens and resumes a question without an excerpt"] = function()
   match(stdin, "Question:\nMy draft\n$")
   eq(stdin:find("Selection:", 1, true), nil)
   eq(run("return wait_status(1, 'done')"), "done")
+end
+
+T["a general question reads files relative to the project root"] = function()
+  local log = start()
+  local root = run("return vim.fs.dirname(vim.api.nvim_buf_get_name(0))")
+  helpers.write_file(root .. "/reference.txt", "Project reference\n")
+  run(
+    [[
+    local root = ...
+    vim.fn.mkdir(root .. "/src", "p")
+    vim.cmd.edit(vim.fn.fnameescape(root .. "/src/main.lua"))
+    vim.env.FAKE_MODE = "read"
+  ]],
+    root
+  )
+  child.type_keys(" ai", "Read reference.txt<CR>")
+  eq(run("return wait_status(1, 'done')"), "done")
+  eq(wait_file(log .. ".cwd"), root .. "\n")
+  local stdin = wait_file(log .. ".stdin")
+  eq(stdin:find("Workspace directory: " .. root, 1, true) ~= nil, true)
+  match(stdin, "File open in the editor: src/main%.lua")
+  match(run("return conversation_text()"), "Project reference")
+end
+
+T["outside Git Ask AI uses the current window directory"] = function()
+  local log = start()
+  local directory = helpers.temp_dir()
+  run(
+    [[
+    vim.cmd.enew()
+    vim.cmd.lcd(vim.fn.fnameescape(...))
+  ]],
+    directory
+  )
+  child.type_keys(" ai", "What is here?<CR>")
+  eq(run("return wait_status(1, 'done')"), "done")
+  eq(wait_file(log .. ".cwd"), directory .. "\n")
+end
+
+T["slash model sets Codex model and effort for the next turn"] = function()
+  local log = start()
+  child.type_keys(" ai", "First question<CR>")
+  eq(run("return wait_status(1, 'done')"), "done")
+  run([[
+      vim.ui.select = function(items, opts, choose)
+        if opts.kind == "iara_ask_model" then
+          assert(#items == 3 and items[2].id == "mock-sol")
+          choose(items[2])
+        else
+          assert(opts.kind == "iara_ask_effort" and #items == 3)
+          assert(items[2].effort == "low" and items[3].effort == "high")
+          choose(items[3])
+        end
+      end
+    ]])
+  child.type_keys("/model<CR>")
+  eq(
+    run([[
+      return vim.wait(3000, function()
+        return ai.current().conversation.model == "mock-sol"
+      end, 20)
+    ]]),
+    true
+  )
+  eq(question(), "")
+  eq(run("return #ai.current().conversation.turns"), 1)
+  child.type_keys("Second question<CR>")
+  eq(run("return wait_status(2, 'done')"), "done")
+  local base = vim.list_slice(CODEX_ARGS, 1, #CODEX_ARGS - 1)
+  eq(
+    argv_of(log),
+    vim.list_extend(
+      base,
+      { "--model", "mock-sol", "-c", 'model_reasoning_effort="high"', "-" }
+    )
+  )
+  match(wait_file(log .. ".stdin"), "First question")
+end
+
+T["Claude model settings apply once both choices are confirmed"] = function()
+  local log = start({ extras = { ai = { backend = "claude" } } })
+  run([[
+    vim.ui.select = function(items, opts, choose)
+      if opts.kind == "iara_ask_model" then
+        assert(items[3].id == "opus")
+        choose(items[3])
+      else
+        choose(_G.confirm_model and items[4] or nil)
+      end
+    end
+  ]])
+  child.type_keys(" ai", "/model<CR>")
+  eq(run("return ai.current().conversation.model"), vim.NIL)
+  run("_G.confirm_model = true")
+  child.type_keys("/model<CR>")
+  eq(run("return ai.current().conversation.model"), "opus")
+  release(log)
+  child.type_keys("Ask Claude<CR>")
+  eq(run("return wait_status(1, 'done')"), "done")
+  eq(
+    argv_of(log),
+    vim.list_extend(
+      vim.deepcopy(CLAUDE_ARGS),
+      { "--model", "opus", "--effort", "high" }
+    )
+  )
+end
+
+T["slash model returns focus after choosing from the Iara menus"] = function()
+  start()
+  run([[require("iara.core.select").setup()]])
+  child.type_keys(" ai", "/model<CR>")
+  eq(
+    run([[
+    return vim.wait(3000, function()
+      return vim.fn.getline(2):find("Mock Sol", 1, true) ~= nil
+    end, 20)
+  ]]),
+    true
+  )
+  child.type_keys("2")
+  match(run("return vim.fn.getline(3)"), "high")
+  child.type_keys("3")
+  eq(
+    run([[
+    local popup = ai.current()
+    return { vim.api.nvim_get_current_win() == popup.input_win,
+      vim.fn.mode(), popup.conversation.model, popup.conversation.effort }
+  ]]),
+    { true, "i", "mock-sol", "high" }
+  )
 end
 
 T["history survives the popup and opens at the selected answer"] = function()
