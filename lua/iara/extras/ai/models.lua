@@ -76,27 +76,40 @@ local function load_models(conversation, done)
   })
 end
 
-local function pick_effort(model, current, active, done)
+local function selected_row(items, selected)
+  for index, item in ipairs(items) do
+    if selected(item) then
+      return index
+    end
+  end
+end
+
+local function pick_effort(model, current, below, active, done)
   local choices = { { label = "CLI default" } }
   for _, level in ipairs(model.efforts or generic_efforts) do
     choices[#choices + 1] = { label = level, effort = level }
   end
+  local function selected(item)
+    return model.id == current.model and item.effort == current.effort
+  end
   vim.ui.select(choices, {
     prompt = "Reasoning effort · " .. model.label,
+    below = below,
+    initial = selected_row(choices, selected),
     kind = "iara_ask_effort",
     format_item = function(item)
-      local selected = model.id == current.model
-        and item.effort == current.effort
-      return (selected and "✓ " or "  ") .. item.label
+      return (selected(item) and "✓ " or "  ") .. item.label
     end,
   }, function(item)
     if active() then
-      done(item and { model = model.id, effort = item.effort })
+      done(
+        item and { model = model.id, label = model.label, effort = item.effort }
+      )
     end
   end)
 end
 
-local function pick_custom(conversation, active, done)
+local function pick_custom(conversation, below, active, done)
   vim.ui.input(
     { prompt = "Model ID", default = conversation.model },
     function(id)
@@ -110,13 +123,13 @@ local function pick_custom(conversation, active, done)
       if not valid_id(id) then
         return done()
       end
-      pick_effort({ id = id, label = id }, conversation, active, done)
+      pick_effort({ id = id, label = id }, conversation, below, active, done)
     end
   )
 end
 
 --- Pick the model and effort together so cancellation keeps both settings.
-function M.pick(conversation, active, done)
+function M.pick(conversation, below, active, done)
   return load_models(conversation, function(models, unavailable)
     if not active() then
       return
@@ -129,12 +142,16 @@ function M.pick(conversation, active, done)
     end
     local items = vim.list_extend({ default_model }, models)
     items[#items + 1] = custom_model
+    local function selected(item)
+      return not item.custom and item.id == conversation.model
+    end
     vim.ui.select(items, {
       prompt = "Ask AI model",
+      below = below,
+      initial = selected_row(items, selected),
       kind = "iara_ask_model",
       format_item = function(item)
-        local selected = not item.custom and item.id == conversation.model
-        return (selected and "✓ " or "  ") .. item.label
+        return (selected(item) and "✓ " or "  ") .. item.label
       end,
     }, function(item)
       if not active() then
@@ -143,9 +160,9 @@ function M.pick(conversation, active, done)
       if not item then
         return done()
       elseif item.custom then
-        return pick_custom(conversation, active, done)
+        return pick_custom(conversation, below, active, done)
       end
-      pick_effort(item, conversation, active, done)
+      pick_effort(item, conversation, below, active, done)
     end)
   end)
 end

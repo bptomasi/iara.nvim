@@ -26,6 +26,8 @@ M.HIGHLIGHTS = {
 }
 
 local FOOTER = { { "⏎", "choose" }, { "1-9", "pick" }, { "q", "cancel" } }
+local ATTACHED_FOOTER =
+  { { "↑/↓", "move" }, { "⏎", "choose" }, { "Esc", "cancel" } }
 local MOVES = {
   j = 1,
   k = -1,
@@ -107,28 +109,39 @@ local function window_origin(width, height, anchor)
     math.floor((vim.o.columns - width) / 2)
 end
 
-local function open_window(buf, lines, title, opts)
+local function window_config(lines, title, opts)
   local float = require("iara.core.float")
-  local layout = require("iara.features.picker.layout")
+  local ui = require("iara.core.ui")
   local modal = require("iara.features.picker.modal")
   local anchor = opts.anchor
   local width, height = size(lines, title, anchor and 20 or M.MIN_WIDTH)
   local row, col = window_origin(width, height, anchor)
-  local win = vim.api.nvim_open_win(buf, true, {
+  local config = {
     relative = "editor",
-    zindex = select_zindex(),
     width = width,
     height = height,
     row = math.max(0, row),
     col = math.max(0, col),
-    style = "minimal",
-    border = float.border(require("iara.core.ui").CHARS, true),
-    title = float.title(title, true),
+  }
+  if opts.below then
+    config = float.below(opts.below, math.min(#lines, 8))
+  end
+  local hints = opts.below and ATTACHED_FOOTER or FOOTER
+  return vim.tbl_extend("force", config, {
+    border = float.border(opts.below and ui.ATTACHED or ui.CHARS, true),
+    title = float.title(title, true, config.width),
     title_pos = "left",
-    footer = not anchor and modal.footer(FOOTER, width) or nil,
+    footer = not anchor and modal.footer(hints, config.width) or nil,
     footer_pos = not anchor and "center" or nil,
   })
-  if opts.wrap == false then
+end
+
+local function open_window(buf, lines, title, opts)
+  local layout = require("iara.features.picker.layout")
+  local config = window_config(lines, title, opts)
+  config.style, config.zindex = "minimal", select_zindex()
+  local win = vim.api.nvim_open_win(buf, true, config)
+  if opts.wrap == false or opts.below then
     vim.wo[win].wrap = false
   end
   vim.wo[win].cursorline = true
@@ -233,6 +246,28 @@ local function map_keys(state, anchor)
 end
 
 ---Show `items` in the Iara float.
+local function follow_parent(state, lines, title, opts)
+  local api = vim.api
+  local resize = api.nvim_create_autocmd("VimResized", {
+    callback = function()
+      vim.schedule(function()
+        if
+          api.nvim_win_is_valid(state.win) and api.nvim_win_is_valid(opts.below)
+        then
+          api.nvim_win_set_config(state.win, window_config(lines, title, opts))
+        end
+      end)
+    end,
+  })
+  api.nvim_create_autocmd("BufWipeout", {
+    buffer = state.buf,
+    once = true,
+    callback = function()
+      api.nvim_del_autocmd(resize)
+    end,
+  })
+end
+
 local function open_float(items, opts, on_choice)
   local lines = M.lines(items, opts.format_item or tostring)
   local buf = vim.api.nvim_create_buf(false, true)
@@ -241,12 +276,19 @@ local function open_float(items, opts, on_choice)
   vim.bo[buf].bufhidden = "wipe"
   decorate(buf, lines)
   local state = { items = items, on_choice = on_choice, buf = buf }
-  state.win = open_window(buf, lines, M.title(opts.prompt), opts)
+  local title = M.title(opts.prompt)
+  state.win = open_window(buf, lines, title, opts)
+  if opts.initial then
+    vim.api.nvim_win_set_cursor(state.win, { opts.initial, 0 })
+  end
+  if opts.below then
+    follow_parent(state, lines, title, opts)
+  end
   if vim.fn.mode():sub(1, 1) == "i" then
     vim.cmd.stopinsert()
   end
   hide_menu_cursor(state)
-  map_keys(state, opts.anchor)
+  map_keys(state, opts.anchor or opts.below)
   vim.api.nvim_create_autocmd("WinLeave", {
     buffer = buf,
     once = true,
@@ -312,7 +354,8 @@ end
 ---window, the Snacks picker for long lists, or nil for an empty list
 ---(which is cancelled at once).
 ---@param items any[]
----@param opts table|nil `prompt`, `format_item`, `kind`, `anchor`, `wrap`.
+---@param opts table|nil `prompt`, `format_item`, `kind`, `anchor`, `wrap`,
+---  `below` (parent float), `initial` (initial row in the float).
 ---@param on_choice fun(item: any, index: integer|nil)
 ---@return integer|table|nil
 function M.select(items, opts, on_choice)
@@ -323,7 +366,7 @@ function M.select(items, opts, on_choice)
     return nil
   end
   M.define_highlights()
-  if #items > M.FILTER_ABOVE and not opts.anchor then
+  if #items > M.FILTER_ABOVE and not (opts.anchor or opts.below) then
     local picker = open_snacks(items, opts, on_choice)
     if picker then
       return picker

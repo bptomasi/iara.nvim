@@ -19,6 +19,9 @@ M.TOP = { "┌", "─", "┐", "│", "┤", "─", "├", "│" }
 ---Bottom part of a split frame: sides and bottom corners only.
 M.BOTTOM = { "", "", "", "│", "┘", "─", "└", "│" }
 
+---A panel attached to an existing separator at its top edge.
+M.ATTACHED = { "├", "─", "┤", "│", "┘", "─", "└", "│" }
+
 ---Title or footer text padded to sit on a border line: `┌─ text ─┐`.
 ---Empty text gives an empty title.
 ---@param text string

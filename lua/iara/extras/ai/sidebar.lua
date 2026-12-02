@@ -34,24 +34,6 @@ local function history(popup, rows, handlers)
   end
 end
 
-local function add_context(popup, rows, handlers)
-  local source = popup.source == "pdf" and "PDF" or popup.filetype
-  if source == "" then
-    source = "Text"
-  end
-  local count = #popup.excerpt
-  add(rows, "Context", "IaraAskSection")
-  add(rows, vim.fs.basename(popup.location), "IaraAskSidebarSource")
-  local details = ("%s · %d %s"):format(
-    source,
-    count,
-    count == 1 and "line" or "lines"
-  )
-  add(rows, details, "IaraAskMeta")
-  add(rows, "View excerpt", nil, handlers.context)
-  add(rows, "", nil)
-end
-
 local function workspace(popup, rows, handlers)
   local chat = popup.conversation
   if not chat.cwd then
@@ -64,10 +46,20 @@ local function workspace(popup, rows, handlers)
     vim.fn.strtrans(directory ~= "" and directory or chat.cwd),
     "IaraAskSidebarSource"
   )
-  add(rows, chat.model or "Model · CLI default", nil, handlers.model)
-  if chat.effort then
-    add(rows, "Effort · " .. chat.effort, "IaraAskMeta")
+  if #popup.excerpt > 0 then
+    local label = "Excerpt · " .. vim.fs.basename(popup.location)
+    add(rows, label, nil, handlers.context)
   end
+  add(rows, "", nil)
+  add(rows, "Model", "IaraAskSection")
+  add(
+    rows,
+    chat.model_label or chat.model or "CLI default",
+    nil,
+    handlers.model
+  )
+  add(rows, "Thinking · " .. (chat.effort or "CLI default"), "IaraAskMeta")
+  add(rows, "", nil)
 end
 
 local function entries(popup)
@@ -75,9 +67,6 @@ local function entries(popup)
   local handlers = popup.sidebar.handlers
   workspace(popup, rows, handlers)
   local has_context = #popup.excerpt > 0
-  if has_context then
-    add_context(popup, rows, handlers)
-  end
   add(rows, "Quick actions", "IaraAskSection")
   local actions = has_context and "Actions and templates" or "Actions"
   add(rows, actions, nil, handlers.actions)

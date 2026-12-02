@@ -578,10 +578,12 @@ of the project connect. The CLI can read and search files on disk. Select
 text explicitly to include unsaved edits. The directory stays fixed for
 the conversation and is shown in the Session sidebar.
 
-Type `/model` and press Enter to select a model and reasoning effort for
-the next question. You can also open **Model and effort** with `Ctrl-g`
-or use the model row in the sidebar. The choice lasts for the open
-conversation. **CLI default** uses the provider's normal settings.
+Type `/` to see the `/model` suggestion just below the question field.
+Press `Tab` to complete it or `Enter` to open the attached model and
+reasoning effort menus. You can also open **Model and effort** with
+`Ctrl-g` or use the model row in the sidebar. The Session sidebar shows
+the current model and thinking effort. **CLI default** uses the
+provider's normal settings for the open conversation.
 
 Each question runs the CLI once with your sign-in. Codex uses its
 read-only sandbox. Claude uses its restricted file-reading tools.

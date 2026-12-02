@@ -1742,8 +1742,10 @@ retained until the popup closes. Each question runs the CLI once through
 default 180 s; stdout 4 MiB, 1 MiB per line). The conversation captures
 the project's root or the window's working directory outside a project.
 The stdin includes instructions, workspace metadata, the A2 payload,
-the finished turns, and the question. `/model` in the composer opens a
-local model and effort picker and applies the choice to future turns.
+the finished turns, and the question. A slash prefix shows `/model`
+below the composer. `Tab` completes it and `Enter` opens the attached
+model and effort menus. The choice applies to future turns and the
+Session sidebar shows both settings.
 The command consumes no turn. Codex model choices come from the CLI's
 catalog, with manual IDs available when lookup fails. Limits refuse:
 question 16 KiB, request 256 KiB, 8 questions per popup, answer 256 KiB
@@ -2354,6 +2356,9 @@ including the draft and any response received while the panes were hidden.
   items open Snacks' `select` with the compact frame and picker modes
   when Snacks loads, else the float. Returns the window, the picker,
   or nil. Set `opts.wrap = false` to keep labels on a single row.
+  `opts.below = win` uses a scrollable float joined to that parent
+  window's lower border. `opts.initial` focuses a given item in the
+  float.
 - V11 groups: `IaraTreeBranch` (`groups/explorer.lua`), `IaraHealth{Ok,
   Warn,Error,Heading,Advice,Mark,Rule}` and `IaraContext{Chip,
   ChipWarn,Label,Value,Rule}` (`groups/health.lua`); their

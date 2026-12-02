@@ -3,6 +3,7 @@ local conversation = require("iara.extras.ai.conversation")
 local float = require("iara.core.float")
 local picker_layout = require("iara.features.picker.layout")
 local sidebar = require("iara.extras.ai.sidebar")
+local slash = require("iara.extras.ai.slash")
 local ui = require("iara.core.ui")
 
 local M = {}
@@ -308,12 +309,21 @@ end
 
 local function chat_focused(popup)
   local win = api.nvim_get_current_win()
-  return win == popup.input_win or win == popup.win
+  return win == popup.input_win
+    or win == popup.win
+    or (
+      popup.model_picker
+      and api.nvim_win_get_config(win).win == popup.input_win
+    )
 end
 
 local function side_focused(popup)
   local side = popup.sidebar
   return side.visible and api.nvim_get_current_win() == side.win
+end
+
+local function workspace_focused(popup)
+  return chat_focused(popup) or side_focused(popup)
 end
 
 local function draw_title(popup)
@@ -322,11 +332,7 @@ local function draw_title(popup)
   end
   local width = api.nvim_win_get_width(popup.input_win)
   api.nvim_win_set_config(popup.input_win, {
-    title = title_chunks(
-      popup,
-      width,
-      chat_focused(popup) or side_focused(popup)
-    ),
+    title = title_chunks(popup, width, workspace_focused(popup)),
     title_pos = "left",
   })
 end
@@ -351,9 +357,7 @@ end
 local function layout_windows(popup, size)
   size = size or geometry(popup)
   popup.bounds = size.bounds
-  local active = not popup.input_win
-    or chat_focused(popup)
-    or side_focused(popup)
+  local active = not popup.input_win or workspace_focused(popup)
   local base = {
     relative = "editor",
     style = "minimal",
@@ -387,6 +391,7 @@ local function layout_windows(popup, size)
       footer_pos = "center",
     })
   sidebar.place(popup, side)
+  slash.place(popup)
 end
 
 local function resize(popup, width, height, row, col, right)
@@ -420,7 +425,7 @@ local function shade(popup)
   then
     return
   end
-  local active = chat_focused(popup) or side_focused(popup) or false
+  local active = workspace_focused(popup) or false
   local side = popup.sidebar
   if side.visible and api.nvim_win_is_valid(side.win) then
     vim.wo[side.win].cursorline = side_focused(popup)
@@ -481,6 +486,23 @@ local function watch_draft(popup)
     buffer = popup.input_buf,
     callback = function()
       hint(popup)
+      slash.update(popup, draft(popup))
+    end,
+  })
+  api.nvim_create_autocmd({ "InsertLeave", "BufLeave" }, {
+    buffer = popup.input_buf,
+    callback = function()
+      slash.close(popup)
+    end,
+  })
+  api.nvim_create_autocmd("InsertEnter", {
+    buffer = popup.input_buf,
+    callback = function()
+      vim.schedule(function()
+        if not popup.closed then
+          slash.update(popup, draft(popup))
+        end
+      end)
     end,
   })
 end
@@ -514,6 +536,7 @@ end
 function M.set_state(popup, state)
   popup.state = state
   stop_spinner(popup)
+  slash.close(popup)
   if state == "running" and not popup.closed then
     popup.timer = vim.uv.new_timer()
     popup.timer:start(
@@ -597,10 +620,12 @@ local function open_models(popup)
     return
   end
   vim.cmd.stopinsert()
+  slash.close(popup)
   local picker = {}
   popup.model_picker = picker
   picker.job = require("iara.extras.ai.models").pick(
     popup.conversation,
+    popup.input_win,
     function()
       return popup.model_picker == picker
     end,
@@ -609,10 +634,15 @@ local function open_models(popup)
       if selection then
         local chat = popup.conversation
         chat.model, chat.effort = selection.model, selection.effort
+        chat.model_label = selection.model and selection.label or nil
         sidebar.render(popup)
       end
       vim.schedule(function()
-        if not popup.closed and not popup.hidden then
+        if
+          not popup.closed
+          and not popup.hidden
+          and workspace_focused(popup)
+        then
           focus_input(popup)
         end
       end)
@@ -624,7 +654,9 @@ end
 ---@param popup IaraAiPopup
 function M.submit(popup)
   local question = draft(popup)
-  if question == "/model" then
+  if
+    question == slash.COMMAND or (popup.slash_win and slash.matches(question))
+  then
     api.nvim_buf_set_lines(popup.input_buf, 0, -1, false, {})
     hint(popup)
     return open_models(popup)
@@ -728,6 +760,7 @@ function M.hide(popup)
     return
   end
   cancel_model_picker(popup)
+  slash.close(popup)
   popup.hidden = true
   api.nvim_win_set_config(popup.input_win, { hide = true })
   api.nvim_win_set_config(popup.win, { hide = true })
@@ -748,7 +781,7 @@ function M.focus(popup)
 end
 
 function M.toggle_focus(popup)
-  if chat_focused(popup) or side_focused(popup) then
+  if workspace_focused(popup) then
     return back_to_editor(popup)
   end
   M.focus(popup)
@@ -852,6 +885,7 @@ local function switch_backend(popup, requested)
   cancel_model_picker(popup)
   popup.conversation.backend, popup.conversation.command = name, command
   popup.conversation.model, popup.conversation.effort = nil, nil
+  popup.conversation.model_label = nil
   popup.title = require("iara.extras.ai.backend").BACKENDS[name].title
   popup.unavailable = nil
   popup.notices = {}
@@ -932,6 +966,13 @@ local function set_keys(popup)
     M.submit(popup)
   end
   map(input, { "n", "i" }, "<CR>", submit, "Ask")
+  map(input, "i", "<Tab>", function()
+    if not popup.slash_win then
+      return toggle_window(popup)
+    end
+    api.nvim_buf_set_lines(input, 0, -1, false, { slash.COMMAND })
+    api.nvim_win_set_cursor(popup.input_win, { 1, #slash.COMMAND })
+  end, "Complete the command or switch popup window")
   -- Not recursive: these insert the line break `<CR>` would.
   map(input, "i", "<C-j>", "<CR>", "New line")
   map(input, "i", "<S-CR>", "<CR>", "New line")

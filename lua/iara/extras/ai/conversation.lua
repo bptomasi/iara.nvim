@@ -39,6 +39,7 @@ local INSTRUCTIONS = table.concat({
 ---@field cwd string Absolute working directory of the CLI.
 ---@field source_file string? Workspace-relative path of the originating file.
 ---@field model string? Model override for subsequent answers.
+---@field model_label string? Display name for the selected model.
 ---@field effort string? Reasoning effort override for subsequent answers.
 ---@field backend "claude"|"codex"
 ---@field command string[] Command before the one-shot arguments.

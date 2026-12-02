@@ -101,6 +101,24 @@ function M.truncate(text, max)
   return cut .. ELLIPSIS
 end
 
+---Geometry for a panel sharing its parent float's bottom border.
+---@param win integer Parent float with a one-cell border.
+---@param rows integer Desired content height.
+---@return table
+function M.below(win, rows)
+  local info = vim.api.nvim_win_get_config(win)
+  local end_row = vim.fn.win_screenpos(win)[1] + info.height
+  local room = vim.o.lines - vim.o.cmdheight - end_row - 1
+  return {
+    relative = "win",
+    win = win,
+    row = info.height,
+    col = -1,
+    width = info.width,
+    height = math.max(1, math.min(rows, room)),
+  }
+end
+
 ---Title chunks for a float's top border: one border dash after the
 ---corner, then the padded text (`┌─ Find files ───┐`), `accent` when
 ---focused and `muted` when idle. The text is cut with an ellipsis to

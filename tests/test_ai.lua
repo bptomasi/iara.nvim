@@ -1069,7 +1069,42 @@ T["Claude model settings apply once both choices are confirmed"] = function()
   )
 end
 
-T["slash model returns focus after choosing from the Iara menus"] = function()
+local function attached_to_composer(win)
+  return run(
+    [[
+    local api, win = vim.api, ...
+    local input = ai.current().input_win
+    local config = api.nvim_win_get_config(win)
+    local start, menu = vim.fn.win_screenpos(input), vim.fn.win_screenpos(win)
+    return { config.relative, config.win == input,
+      menu[1] - start[1] - api.nvim_win_get_height(input),
+      menu[2] - start[2], config.width == api.nvim_win_get_width(input) }
+  ]],
+    win
+  )
+end
+
+T["a slash prefix suggests the model command below the composer"] = function()
+  start()
+  child.type_keys(" ai", "/mo")
+  local win = run([[
+    assert(vim.wait(3000, function() return ai.current().slash_win end, 20))
+    return ai.current().slash_win
+  ]])
+  eq(attached_to_composer(win), { "win", true, 1, 0, true })
+  eq(
+    run("return vim.api.nvim_get_current_win() == ai.current().input_win"),
+    true
+  )
+  child.type_keys("<M-l>", "<Tab>")
+  eq(question(), "/model")
+  eq(attached_to_composer(win), { "win", true, 1, 0, true })
+  child.type_keys("<Esc>")
+  eq(run("return vim.api.nvim_win_is_valid(...)", win), false)
+  eq(question(), "/model")
+end
+
+T["model and thinking menus stay below the composer"] = function()
   start()
   run([[require("iara.core.select").setup()]])
   child.type_keys(" ai", "/model<CR>")
@@ -1081,8 +1116,22 @@ T["slash model returns focus after choosing from the Iara menus"] = function()
   ]]),
     true
   )
+  eq(
+    attached_to_composer(child.api.nvim_get_current_win()),
+    { "win", true, 1, 0, true }
+  )
+  local menu = child.api.nvim_get_current_win()
+  local config = child.api.nvim_win_get_config(menu)
+  eq({ config.border[1][1], config.border[3][1] }, { "├", "┤" })
+  child.o.columns = 140
+  child.api.nvim_exec_autocmds("VimResized", {})
+  eq(attached_to_composer(menu), { "win", true, 1, 0, true })
   child.type_keys("2")
   match(run("return vim.fn.getline(3)"), "high")
+  eq(
+    attached_to_composer(child.api.nvim_get_current_win()),
+    { "win", true, 1, 0, true }
+  )
   child.type_keys("3")
   eq(
     run([[
@@ -1092,6 +1141,31 @@ T["slash model returns focus after choosing from the Iara menus"] = function()
   ]]),
     { true, "i", "mock-sol", "high" }
   )
+end
+
+T["the sidebar spaces out workspace, model and quick actions"] = function()
+  start({ extras = { ai = { backend = "claude" } } })
+  child.o.columns, child.o.lines = 120, 35
+  child.type_keys(" ai")
+  local function section_rows()
+    return run([[
+      local rows = ai.current().sidebar.rows
+      return vim.tbl_map(function(row) return row.text end, rows)
+    ]])
+  end
+  local rows = section_rows()
+  eq(rows[1], "Workspace")
+  eq(vim.list_slice(rows, 3, 8), {
+    "",
+    "Model",
+    "CLI default",
+    "Thinking · CLI default",
+    "",
+    "Quick actions",
+  })
+  run([[require("iara.core.select").setup()]])
+  child.type_keys("/model<CR>", "3", "4")
+  eq(vim.list_slice(section_rows(), 5, 6), { "Opus", "Thinking · high" })
 end
 
 T["history survives the popup and opens at the selected answer"] = function()
