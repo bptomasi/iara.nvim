@@ -380,6 +380,16 @@ function M.ready(path, shape)
   return entry and entry.raster ~= nil and not visible_task(entry)
 end
 
+function M.has_bands(path, shape, first, last)
+  local variants = entries[path]
+  local entry = variants and variants[shape_key(shape)]
+  if not entry then
+    local _, cached = find_history(path, shape)
+    entry = cached or (matches(staged[path], path, shape) and staged[path])
+  end
+  return entry and entry.raster and not missing(entry, first, last)
+end
+
 function M.prepare(path, shape, ready)
   local key = shape_key(shape)
   local variants = entries[path] or {}

@@ -17,26 +17,32 @@ function M.page_at(pages, row)
   return first
 end
 
-function M.arrange(info, cols, rows, zoom, virtual)
-  local pages, lines = {}, {}
+function M.arrange(info, cols, rows, zoom, virtual, size)
+  local pages, lines, fits = {}, {}, {}
   local row = 1
   local available = math.max(1, cols - 2)
+  size = size or graphics.size()
   -- The Kitty renderer uses byte coordinates on visible anchor lines.
   local anchor = (" "):rep(vim.o.columns)
   for page = 1, info.count do
     local ratio = info.ratios[page] or 210 / 297
-    local width, height, visible =
-      graphics.fit(ratio, available, rows, zoom, virtual)
+    local fit = fits[ratio]
+    if not fit then
+      local width, height, visible =
+        graphics.fit(ratio, available, rows, zoom, virtual, size)
+      fit = { width = width, height = height, visible_width = visible }
+      fits[ratio] = fit
+    end
     pages[page] = {
       row = row,
-      width = width,
-      height = height,
-      visible_width = visible,
+      width = fit.width,
+      height = fit.height,
+      visible_width = fit.visible_width,
     }
-    row = row + height + 2
+    row = row + fit.height + 2
     if not virtual then
       lines[#lines + 1] = anchor
-      for _ = 1, height + 1 do
+      for _ = 1, fit.height + 1 do
         lines[#lines + 1] = ""
       end
     end

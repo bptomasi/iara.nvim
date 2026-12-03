@@ -133,6 +133,10 @@ function M.warm_zoom(path, rect)
   end
 end
 
+function M.zoom_ready(path, rect)
+  return not sixel or sixel.zoom_ready(path, rect)
+end
+
 function M.retain(path, replacement, max_size)
   if sixel then
     sixel.retain(path, replacement, max_size)
@@ -146,8 +150,8 @@ function M.size()
   return require("image/utils/term").get_size()
 end
 
-function M.fit(ratio, cols, rows, zoom, crop)
-  local size = M.size()
+function M.fit(ratio, cols, rows, zoom, crop, size)
+  size = size or M.size()
   local cells = ratio * size.cell_height / size.cell_width
   local available = cols
   if zoom and zoom ~= 100 then

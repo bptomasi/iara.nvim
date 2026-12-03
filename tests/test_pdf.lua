@@ -994,6 +994,65 @@ graphical["high zoom warms the next page before settling there"] = function()
   end)
 end
 
+graphical["high zoom prepares more of the same page during scroll"] = function()
+  child.o.lines = 45
+  child.lua([[
+    local graphics = require("iara.features.pdf.graphics")
+    graphics.virtual_scroll = function() return true end
+    graphics.warm_zoom = function(path)
+      if vim.fs.basename(path):match("^detail%-") then
+        _G.warmed_detail = path
+      end
+    end
+    graphics.zoom_ready = function()
+      _G.reused_while_moving = true
+      return true
+    end
+  ]])
+  open()
+  wait_drawings(function(items)
+    return #items == 1
+  end)
+  child.type_keys("99+")
+  wait_drawings(detail_path)
+  local first = detail_path()
+  child.type_keys("8j")
+  wait_drawings(function()
+    return child.lua_get("_G.warmed_detail ~= nil")
+  end)
+  eq(detail_path(), first)
+  local next_crop = child.lua_get("_G.warmed_detail")
+  child.type_keys("8j")
+  wait_drawings(function()
+    return detail_path() == next_crop
+  end)
+  eq(child.lua_get("_G.reused_while_moving"), true)
+end
+
+T["visible pages batch together and fall back on failure"] = function()
+  local queue = require("iara.features.pdf.raster_queue")
+  local view = { rasters = {}, prefetch_failed = {} }
+  local call
+  local work = {
+    trim = function() end,
+    adjacent_size = function()
+      return 768
+    end,
+    batch = function(_, first, last, size)
+      call = { "batch", first, last, size }
+    end,
+    load = function(_, page, optional, size)
+      call = { "page", page, optional, size }
+    end,
+  }
+  local wanted = { [3] = true, [4] = true, [5] = true }
+  queue.dispatch(view, { 3, 4, 5 }, wanted, 2, nil, work)
+  eq(call, { "batch", 3, 4, 768 })
+  view.prefetch_failed[3] = 768
+  queue.dispatch(view, { 3, 4, 5 }, wanted, 2, nil, work)
+  eq(call, { "page", 3, false, 768 })
+end
+
 T["retired PDF crops stay within the byte budget"] = function()
   local result = child.lua([[
     local source = require("iara.features.pdf.source")
@@ -2373,6 +2432,18 @@ T["partial Sixel bands match the same portion of a whole page"] = function()
   local full = vim.split(assert(render(path, 4, 60, 4)), "-", { plain = true })
   local partial = render(path, 4, 60, 4, 4, 7, true)
   eq(partial, table.concat(full, "-", 4, 7))
+end
+
+T["Sixel preserves ink at the edge of a skipped paper block"] = function()
+  local path = file .. ".ppm"
+  local ppm = assert(io.open(path, "wb"))
+  local white = "\255\255\255"
+  local row = white:rep(48) .. "\0\0\0" .. white:rep(143)
+  ppm:write("P6\n192 6\n255\n", row:rep(6))
+  ppm:close()
+  local render = require("iara.features.pdf.sixel_ppm")
+  eq((render(path, 192, 6, 192)), "#63!192~$#0!48?~")
+  eq((render(path, 384, 6, 384)), "#63!384~$#16!96?~~$#47!95?~??~")
 end
 
 T["partial color bands keep the palette and rightmost pixel"] = function()

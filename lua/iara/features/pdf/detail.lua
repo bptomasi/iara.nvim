@@ -156,6 +156,33 @@ local function start(state, pane, page, entry)
   )
 end
 
+local function crop_view(slot, cell, crop, first, last)
+  return {
+    raster_pixels = geometry.crop_pixels(slot, cell, crop),
+    skip = first - crop.first,
+    rows = last - first,
+  }
+end
+
+local function warm_view(slot, cell, crop, first, last)
+  -- Allow a wheel step past the predicted position without encoding
+  -- the entire margin of a large crop.
+  first = math.max(crop.first, first - 3)
+  last = math.min(crop.last, last + 3)
+  return crop_view(slot, cell, crop, first, last)
+end
+
+local function usable(entry, slot, screen, first, last)
+  return entry
+    and (
+      not screen.moving
+      or graphics.zoom_ready(
+        entry.path,
+        crop_view(slot, screen.cell, entry.crop, first, last)
+      )
+    )
+end
+
 function M.picture(state, pane, page, slot, screen)
   local first, last = geometry.visible(slot, screen)
   if first >= last or not geometry.needs_detail(slot, screen.cell) then
@@ -171,16 +198,15 @@ function M.picture(state, pane, page, slot, screen)
   if entry and state.work == entry then
     M.discard(entry)
   end
-  -- Keep moving with the current image or the base raster. Installing a
-  -- different crop mid-scroll forces a full repaint and can stall input.
+  local index = cached(state, key, first, last, shape)
+  local next_crop = index and state.cache[index]
+  -- Use a prepared crop during motion only when its visible bands are ready.
+  if usable(next_crop, slot, screen, first, last) then
+    attach(state, pane, page, remove(state, index))
+    return next_crop
+  end
   if screen.moving then
     return
-  end
-  local index = cached(state, key, first, last, shape)
-  if index then
-    entry = remove(state, index)
-    attach(state, pane, page, entry)
-    return entry
   end
   if state.work or not screen.settled then
     return
@@ -215,13 +241,7 @@ function M.prefetch(state, pane, page, slot, screen, first, last)
       crop = crop,
       pane = pane,
       ahead = true,
-      warm = {
-        width = slot.visible_width,
-        height = crop.last - crop.first,
-        raster_pixels = geometry.crop_pixels(slot, screen.cell, crop),
-        skip = first - crop.first,
-        rows = last - first,
-      },
+      warm = warm_view(slot, screen.cell, crop, first, last),
     })
   end
 end

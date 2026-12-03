@@ -59,6 +59,27 @@ function M.batch_end(view, wanted, first, size, size_for)
   return last
 end
 
+local function load_visible(view, pages, count, first, work)
+  local size = work.adjacent_size(view, first)
+  -- Page one can reuse the shared preview raster on the single-page path.
+  if
+    first > 1
+    and count > 1
+    and not view.zoom_at
+    and view.prefetch_failed[first] ~= size
+  then
+    local visible = {}
+    for index = 1, count do
+      visible[pages[index]] = true
+    end
+    local last = M.batch_end(view, visible, first, size, work.adjacent_size)
+    if last > first then
+      return work.batch(view, first, last, size)
+    end
+  end
+  return work.load(view, first, false, size)
+end
+
 function M.dispatch(view, pages, wanted, visible, neighbor, work)
   work.trim(view, wanted)
   local urgent = urgent_raster(view, pages, visible)
@@ -72,7 +93,7 @@ function M.dispatch(view, pages, wanted, visible, neighbor, work)
     end
   end
   if urgent then
-    return work.load(view, urgent, false, work.adjacent_size(view, urgent))
+    return load_visible(view, pages, visible, urgent, work)
   end
   if view.retiring or view.zoom_at or (view.detail and view.detail.work) then
     return

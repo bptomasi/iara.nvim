@@ -736,15 +736,25 @@ function M.page_drawn(win, top)
     and #frame.slices > 0
 end
 
-function M.warm_zoom(path, rect)
+local function zoom_span(rect)
   local shape = pixels(rect)
   local cell = size().cell_height
   local skip = math.floor(rect.skip * cell)
   local height = math.floor(rect.rows * cell)
   local first, last = data.bounds(shape.height, skip, height)
+  return shape, first, last
+end
+
+function M.warm_zoom(path, rect)
+  local shape, first, last = zoom_span(rect)
   if first then
     cache.stage(path, shape, first, last)
   end
+end
+
+function M.zoom_ready(path, rect)
+  local shape, first, last = zoom_span(rect)
+  return first and cache.has_bands(path, shape, first, last)
 end
 
 local function clear_picture(picture)

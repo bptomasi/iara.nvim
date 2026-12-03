@@ -421,10 +421,10 @@ local function batch_result(view, batch, pages)
   enqueue(view)
 end
 
-local function start_batch(view, first, last, size)
+local function start_batch(view, first, last, size, optional)
   local dir = vim.uv.fs_mkdtemp(view.dir .. "/batch-XXXXXX")
   if not dir then
-    return load_page(view, first, true)
+    return load_page(view, first, optional, size)
   end
   local batch = {
     dir = dir,
@@ -475,7 +475,7 @@ local function prefetch(view, queue, wanted, visible_count)
     local last =
       raster_queue.batch_end(view, wanted, first, size, adjacent_size)
     if last > first then
-      return start_batch(view, first, last, size)
+      return start_batch(view, first, last, size, true)
     end
   end
   load_page(view, first, true)
@@ -536,6 +536,7 @@ local raster_work = {
   trim = update_cache,
   warm = warm_next,
   load = load_page,
+  batch = start_batch,
   preempt = preempt_raster,
   adjacent_size = adjacent_size,
   sharpen = sharpen_page,
@@ -572,7 +573,8 @@ local function arrange_native(view, windows)
   end
   view.positions = nil
   local previous = view.pages
-  local pages, lines = layout.arrange(view.info, cols, rows, view.zoom)
+  local pages, lines =
+    layout.arrange(view.info, cols, rows, view.zoom, false, size)
   clear_pictures(view)
   view.pages, view.cols, view.rows = pages, cols, rows
   view.cell_width, view.cell_height = size.cell_width, size.cell_height
@@ -601,7 +603,8 @@ local function arrange_pane(view, win, size)
   then
     return
   end
-  local pages, _, last = layout.arrange(view.info, cols, rows, pane.zoom, true)
+  local pages, _, last =
+    layout.arrange(view.info, cols, rows, pane.zoom, true, size)
   detail.prune(view.detail, pane)
   local previous = pane.pages or (view.anchor and view.anchor.pages)
   local top = view.tops[win] or (view.anchor and view.anchor.top) or 1
@@ -844,6 +847,28 @@ local function viewport_ready(view, pane, first, last, top)
   return true
 end
 
+local function detail_span(slot, screen, direction, previous)
+  local first, last = geometry.visible(slot, screen)
+  if direction > 0 then
+    last = math.min(slot.height, first + screen.rows)
+  else
+    first = math.max(0, last - screen.rows)
+  end
+  if previous then
+    -- Target the first viewport that would outgrow the current crop.
+    -- A crop centered farther ahead can miss the transition by a few rows.
+    local rows = last - first
+    if direction > 0 and last > previous.last then
+      first = math.min(first, math.max(0, previous.last - rows + 1))
+      last = first + rows
+    elseif direction < 0 and first < previous.first then
+      first = math.max(first, previous.first - 1)
+      last = math.min(slot.height, first + rows)
+    end
+  end
+  return first, last
+end
+
 local function prefetch_detail(view, pane, screen, win)
   local direction = view.detail_direction
   if
@@ -863,16 +888,15 @@ local function prefetch_detail(view, pane, screen, win)
   screen.top = math.max(1, math.min(screen.top + distance * direction, limit))
   local edge = direction > 0 and screen.top + screen.rows - 2 or screen.top
   local page = layout.page_at(pane.pages, edge)
-  if page == current or not view.rasters[page] then
+  local crop = pane.detail and pane.detail[page]
+  if
+    (page == current and not (crop and crop.path)) or not view.rasters[page]
+  then
     return
   end
   local slot = pane.pages[page]
-  local first, last = geometry.visible(slot, screen)
-  if direction > 0 then
-    last = math.min(slot.height, first + screen.rows)
-  else
-    first = math.max(0, last - screen.rows)
-  end
+  local previous = page == current and crop.crop or nil
+  local first, last = detail_span(slot, screen, direction, previous)
   local offset = scrollbar.offset(slot.width, slot.visible_width, pane.pan)
   local target = vim.tbl_extend("force", slot, { offset = offset })
   detail.prefetch(view.detail, pane, page, target, screen, first, last)

@@ -7,8 +7,10 @@ local LEVELS = 64
 local WHITE = LEVELS - 1
 local MAX_EDGE = 4096
 local MAX_BYTES = 8 * 1024 * 1024
+local INK_BLOCK = 48
 local floor = math.floor
 local color_codec
+local gray_palette
 
 local function color_palette()
   if not color_codec then
@@ -185,13 +187,13 @@ local function mark(masks, first, last, width, x, color, mask, white)
   end
 end
 
-local function sample_row(image, masks, first, last, y, mask)
+local function sample_row(image, masks, first, last, y, mask, left_x, right_x)
   local cols, rows = image.cols, image.rows
   local row1 = (rows.lower[y] - image.source_first) * image.source_width
   local row2 = (rows.upper[y] - image.source_first) * image.source_width
   local dy = rows.fraction[y]
   local source = image.pixels
-  for x = 0, image.width - 1 do
+  for x = left_x, right_x - 1 do
     local left, right = cols.lower[x], cols.upper[x]
     local dx = cols.fraction[x]
     local a, b = source[row1 + left], source[row2 + left]
@@ -203,12 +205,16 @@ local function sample_row(image, masks, first, last, y, mask)
 end
 
 local function grayscale_palette()
+  if gray_palette then
+    return gray_palette
+  end
   local colors = {}
   for gray = 0, WHITE do
     local value = floor(gray / WHITE * 100 + 0.5)
     colors[#colors + 1] = ("#%d;2;%d;%d;%d"):format(gray, value, value, value)
   end
-  return table.concat(colors)
+  gray_palette = table.concat(colors)
+  return gray_palette
 end
 
 local function rgb_index(image, r, g, b)
@@ -232,12 +238,21 @@ local function channel(pixels, a, b, c, d, dx, dy)
   return floor(upper + (lower - upper) * dy + 0.5)
 end
 
-local function sample_color_row(image, masks, first, last, y, mask)
+local function sample_color_row(
+  image,
+  masks,
+  first,
+  last,
+  y,
+  mask,
+  left_x,
+  right_x
+)
   local cols, rows, pixels = image.cols, image.rows, image.pixels
   local upper = (rows.lower[y] - image.source_first) * image.source_width
   local lower = (rows.upper[y] - image.source_first) * image.source_width
   local dy = rows.fraction[y]
-  for x = 0, image.width - 1 do
+  for x = left_x, right_x - 1 do
     local left, right, dx = cols.lower[x], cols.upper[x], cols.fraction[x]
     local a, b = upper + left, upper + right
     local c, d = lower + left, lower + right
@@ -254,17 +269,35 @@ local function native_row(image, y)
   return image.pixels + row + image.left
 end
 
-local function native_gray_row(image, masks, first, last, y, mask)
+local function native_gray_row(
+  image,
+  masks,
+  first,
+  last,
+  y,
+  mask,
+  left_x,
+  right_x
+)
   local pixels = native_row(image, y)
-  for x = 0, image.width - 1 do
+  for x = left_x, right_x - 1 do
     local gray = floor(pixels[x * 3] * (WHITE / 255) + 0.5)
     mark(masks, first, last, image.width, x, gray, mask, WHITE)
   end
 end
 
-local function native_color_row(image, masks, first, last, y, mask)
+local function native_color_row(
+  image,
+  masks,
+  first,
+  last,
+  y,
+  mask,
+  left_x,
+  right_x
+)
   local pixels = native_row(image, y)
-  for x = 0, image.width - 1 do
+  for x = left_x, right_x - 1 do
     local offset = x * 3
     local color =
       rgb_index(image, pixels[offset], pixels[offset + 1], pixels[offset + 2])
@@ -272,22 +305,48 @@ local function native_color_row(image, masks, first, last, y, mask)
   end
 end
 
-local function blank_source_row(image, row)
-  local index = row - image.source_first
-  local seen = image.blank[index]
-  if seen == 0 then
-    local start = index * image.source_width + image.left
-    -- Keep one result per source row since neighboring samples share it.
-    seen = memcmp(image.pixels + start, image.white, #image.white) == 0 and 2
-      or 1
-    image.blank[index] = seen
-  end
-  return seen == 2
+local function paper(image, pixels, first, last)
+  local left = image.cols.lower[first]
+  local right = image.cols.upper[last - 1]
+  return memcmp(pixels + left, image.white, right - left + 3) == 0
 end
 
-local function row_has_ink(image, y)
-  return not blank_source_row(image, image.rows.lower[y])
-    or (not image.native and not blank_source_row(image, image.rows.upper[y]))
+local function source_ink(image, row)
+  local index = row - image.source_first
+  local cached = image.ink_right[index]
+  if cached ~= 0 then
+    return image.ink_left[index], cached
+  end
+  local pixels = image.pixels + index * image.source_width
+  local first, last = 0, image.width
+  if paper(image, pixels, first, last) then
+    first, last = image.width, -1
+  else
+    -- Include the source texels on both sides of each interpolated pixel.
+    while
+      first + INK_BLOCK < last
+      and paper(image, pixels, first, first + INK_BLOCK)
+    do
+      first = first + INK_BLOCK
+    end
+    while
+      last - INK_BLOCK > first and paper(image, pixels, last - INK_BLOCK, last)
+    do
+      last = last - INK_BLOCK
+    end
+  end
+  image.ink_left[index], image.ink_right[index] = first, last
+  return first, last
+end
+
+local function row_ink(image, y)
+  local lower, upper = image.rows.lower[y], image.rows.upper[y]
+  local first, last = source_ink(image, lower)
+  if image.native or lower == upper then
+    return first, last
+  end
+  local other_first, other_last = source_ink(image, upper)
+  return math.min(first, other_first), math.max(last, other_last)
 end
 
 local function row_sampler(native, grayscale)
@@ -301,8 +360,9 @@ local function sample_band(image, sample, masks, first, last, row)
   local ink = false
   for bit = 0, 5 do
     local y = row + bit
-    if row_has_ink(image, y) then
-      sample(image, masks, first, last, y, 2 ^ bit)
+    local left, right = row_ink(image, y)
+    if left < right then
+      sample(image, masks, first, last, y, 2 ^ bit, left, right)
       ink = true
     end
   end
@@ -351,6 +411,7 @@ local function prepare(path, width, height, page_width, span)
   local pixels = ffi.cast("const uint8_t*", rgb)
   local cols = samples(source_width, page_width, width, span.left, 3)
   local left, right = cols.lower[0], cols.upper[width - 1]
+  local rows = #rgb / (source_width * 3)
   -- Poppler's detail crop already matches the requested pixel grid.
   local native = source_width == page_width
     and source_height == height
@@ -358,7 +419,8 @@ local function prepare(path, width, height, page_width, span)
     and span.left >= 0
     and span.left + width <= page_width
   return {
-    blank = ffi.new("uint8_t[?]", #rgb / (source_width * 3)),
+    ink_left = ffi.new("int[?]", rows),
+    ink_right = ffi.new("int[?]", rows),
     left = left,
     white = ("\255"):rep(right - left + 3),
     bytes = rgb, -- Keep the string alive while sampling its bytes via FFI.
