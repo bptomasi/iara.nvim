@@ -11,7 +11,7 @@ local uv = vim.uv
 
 ---@class IaraRoot
 ---@field path string Absolute canonical directory (realpath).
----@field provenance "override"|"git"|"startup"
+---@field provenance "override"|"git"|"startup"|"cwd"
 ---@field worktree_id string "git:<realpath>" or "dir:<realpath>".
 ---@field label string Short display text, for example "iara (git)".
 
@@ -87,7 +87,7 @@ local function find_git_top(dir)
 end
 
 ---@param path string Canonical directory.
----@param provenance "override"|"git"|"startup"
+---@param provenance "override"|"git"|"startup"|"cwd"
 ---@return IaraRoot
 local function make_root(path, provenance)
   -- Identity follows the canonical path only, so aliases share it and
@@ -122,16 +122,23 @@ local function context_dir(bufnr)
   return nil
 end
 
-local function compute(bufnr)
+local function project_at(dir)
   if override_path then
     return make_root(override_path, "override")
   end
-  local dir = context_dir(bufnr)
   local top = dir and find_git_top(dir)
   if top then
     return make_root(top, "git")
   end
-  return startup_root()
+end
+
+---Resolve a directory's project independently of the active buffer.
+---@param path string
+---@return IaraRoot root
+---@return string directory Canonical starting directory.
+function M.from_directory(path)
+  local dir = nearest_existing(path) or startup_root().path
+  return project_at(dir) or make_root(dir, "cwd"), dir
 end
 
 ---The buffer's context root as a comparable value (only strings count;
@@ -177,7 +184,8 @@ function M.resolve(bufnr)
   if cached and is_directory(cached.path) then
     return cached
   end
-  local root = compute(bufnr)
+  local dir = not override_path and context_dir(bufnr) or nil
+  local root = project_at(dir) or startup_root()
   cache[bufnr] = { root = root, context = context_value(bufnr) }
   return root
 end

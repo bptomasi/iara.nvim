@@ -71,9 +71,10 @@ local T = MiniTest.new_set({
   },
 })
 
-T["each mapping opens its own mode at the buffer's root"] = function()
+T["each mapping opens its own mode from the project directory"] = function()
   setup("{}")
   local root, file = project()
+  child.cmd("cd " .. vim.fn.fnameescape(root))
   edit(file)
   child.type_keys(" ff")
   child.type_keys(" fw")
@@ -90,6 +91,44 @@ T["each mapping opens its own mode at the buffer's root"] = function()
   for _, session in ipairs(sessions) do
     eq(session.root, root)
   end
+end
+
+local function listed_files()
+  return child.lua([[
+    local session = _G.opened[#_G.opened]
+    local snapshot
+    assert(vim.wait(2000, function()
+      snapshot = session:snapshot()
+      return snapshot.files.lane.state == "complete"
+    end, 10), vim.inspect(snapshot.files))
+    return vim.tbl_map(function(record)
+      return record.path
+    end, snapshot.files.records)
+  ]])
+end
+
+T["Find files limits and resumes a search below the Git root"] = function()
+  setup("{}")
+  local root = project()
+  eq(helpers.run({ "git", "init", "-q", root }).code, 0)
+  local dir = root .. "/A"
+  vim.fn.mkdir(dir .. "/deep", "p")
+  vim.fn.mkdir(root .. "/A2", "p")
+  helpers.write_file(dir .. "/inside.txt", "inside\n")
+  helpers.write_file(dir .. "/deep/buffer.txt", "buffer\n")
+  helpers.write_file(root .. "/A2/sibling.txt", "outside\n")
+  child.cmd("cd " .. vim.fn.fnameescape(dir))
+  edit(dir .. "/deep/buffer.txt")
+  child.type_keys(" ff")
+  local files = { "A/deep/buffer.txt", "A/inside.txt" }
+  eq(vim.fn.sort(listed_files()), files)
+  local session = opened()[1]
+  eq(session.root, root)
+  eq(session.request.scope, { kind = "directory", path = dir })
+  child.cmd("cd " .. vim.fn.fnameescape(root))
+  child.type_keys(" fr")
+  eq(vim.fn.sort(listed_files()), files)
+  eq(child.lua([[return require("iara.core.root").resolve(0).path]]), root)
 end
 
 T["Space fr resumes the last search"] = function()

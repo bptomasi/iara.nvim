@@ -811,6 +811,7 @@ local function start_terminal_for_shortcuts(shell, target)
   local snacks = pinned_plugin("folke/snacks.nvim")
   start({
     file = file,
+    cwd = dir,
     before = TERMINAL_SHORTCUTS:format(which_key, snacks, executable, dir),
   })
   wait_file_screen()

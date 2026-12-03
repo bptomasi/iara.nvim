@@ -7,10 +7,9 @@
 --- for the same "<mode> <lhs>" (a replacement or `false`) wins over these
 --- defaults; core keymaps (F6) applies it.
 ---
---- The search root is snapshotted from the current buffer, so every entry
---- point first leaves picker and floating windows for the editing window
---- that invoked them: opening from inside the picker would otherwise
---- search the root of the picker's scratch buffer.
+--- Search takes its context from the invoking editing window. Find files
+--- starts in that window's working directory. Find in files uses the
+--- project of its buffer.
 local M = {}
 
 ---@class IaraSearchMapping
@@ -95,15 +94,17 @@ local function focus_invoking_window()
   return true
 end
 
----Open a search from the invoking editing window, so its buffer gives
----the root even when called from inside the picker.
+---Open a search from the invoking editing window, including when called
+---from inside a picker.
 ---@param request IaraSearchRequest? Copied; the caller's table is kept.
 ---@return table|nil session Nil when there is no editing window.
 function M.open(request)
   if not focus_invoking_window() then
     return nil
   end
-  return search().open(vim.deepcopy(request or {}))
+  local opts = vim.deepcopy(request or {})
+  local directory = opts.mode == "files" and vim.fn.getcwd() or nil
+  return search().open(opts, directory)
 end
 
 ---Resume the previous search from the invoking editing window.

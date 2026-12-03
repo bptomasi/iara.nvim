@@ -5,8 +5,8 @@
 Iara is a personal Neovim distribution. It adds four workflows to a
 plain, readable editing baseline:
 
-- **Search**: Find files lists the project's files and narrows them by
-  name (fuzzy); Find in files greps their contents (literal or regex),
+- **Search**: Find files lists files under the working directory and narrows
+  them by name (fuzzy); Find in files greps their contents (literal or regex),
   grouped by file. Chained steps hand the files of one step to the next
   (`Ctrl-g`), with a path glob, hidden and ignored switches, Vim keys
   for the list, and quickfix export.
@@ -368,8 +368,9 @@ results. A step hands over every file it collected, at most 200 names
 (or the files of 1,000 matches), and says so when there were more; a
 glob without a name query hands over every matching file.
 
-Find files lists the project's files as soon as it opens, like
-Telescope's `find_files`: the buffers you used recently first, then
+Find files lists files under the editing window's working directory as
+soon as it opens. A parent Git repository remains available when you
+expand the scope with `Alt-x`. Recently used buffers come first, then
 shallow paths before deep ones, in path order. It shows 200 rows and
 the full count (`1,284 files`); type to narrow. `Ctrl-g` from that list
 searches every eligible file, not only the rows shown. Find in files

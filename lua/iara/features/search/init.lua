@@ -1,7 +1,7 @@
 --- Search entry points: open a search and resume the last one.
 ---
---- The root of the invoking buffer is snapshotted before any UI opens, so
---- focusing the picker cannot change it. One search is live at a time:
+--- The root and scope are snapshotted before any UI opens, so focusing
+--- the picker cannot change them. One search is live at a time:
 --- opening another closes the previous session. Presentation belongs to
 --- `iara.features.search.ui` (task S6), which receives the session.
 --- See contracts.md, section 9.1.
@@ -55,16 +55,31 @@ local function start(request, search_root)
   return session
 end
 
----Open a search for the root of the invoking buffer, which is
----snapshotted before any UI opens. `Space ff` = open({ mode = "files" }),
----`Space fw` = open({ mode = "content" }), `Space fa` = open({ mode =
----"files", hidden = true, ignored = true }). Without `mode`, both lanes
----run (the combined search of the session API).
+local function start_in_directory(request, directory)
+  local project, path = root.from_directory(directory)
+  if
+    not request.scope
+    and path ~= project.path
+    and vim.fs.relpath(project.path, path)
+  then
+    request = vim.tbl_extend("force", request, {
+      scope = { kind = "directory", path = path },
+    })
+  end
+  return start(request, project)
+end
+
+---Open a search for the invoking buffer's root or the given directory.
+---When a directory belongs to a larger project, it is the initial scope.
+---Without `mode`, both lanes run (the combined search of the session API).
 ---@param opts IaraSearchRequest?
+---@param directory string? Window working directory for Find files.
 ---@return table session The new search session (see session.new).
-function M.open(opts)
-  local search_root = root.resolve(0)
-  return start(opts or {}, search_root)
+function M.open(opts, directory)
+  if directory then
+    return start_in_directory(opts or {}, directory)
+  end
+  return start(opts or {}, root.resolve(0))
 end
 
 ---Restore the previous request controls and root, then rerun in a new

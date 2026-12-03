@@ -279,7 +279,7 @@ function M.is_explicit(path) end
 ```lua
 ---@class IaraRoot
 ---@field path string Absolute canonical directory (realpath).
----@field provenance "override"|"git"|"startup"
+---@field provenance "override"|"git"|"startup"|"cwd"
 ---@field worktree_id string "git:<realpath of worktree top>" or
 ---  "dir:<realpath>". Separate worktrees never share an identity; aliases
 ---  of the same directory do.
@@ -298,6 +298,13 @@ function M.is_explicit(path) end
 ---@param bufnr integer? 0 or nil for the current buffer.
 ---@return IaraRoot
 function M.resolve(bufnr) end
+
+---Resolve the project from a directory independently of the buffer.
+---The directory itself becomes the root outside a repository.
+---@param path string
+---@return IaraRoot root
+---@return string directory Canonical starting directory.
+function M.from_directory(path) end
 
 ---Session-wide override. Relative paths resolve against the startup
 ---directory. Error codes: "not_directory".
@@ -664,12 +671,13 @@ and `iara.extras.agents` (12.2), which dispose the record explicitly.
 ---  narrow both lanes after eligibility and the glob (a chained filter
 ---  step); `false` clears it in update().
 
----Open a search for the root of the invoking buffer, which is
----snapshotted before any UI opens. `Space ff` = open({ mode = "files" }),
----`Space fw` = open({ mode = "content" }), `Space fa` = open({ mode =
----"files", hidden = true, ignored = true }).
+---Open a search for the invoking buffer's root or the given directory.
+---Find files (`Space ff` and `Space fa`) passes the editing window's
+---working directory as the initial scope within its project.
+---Find in files (`Space fw`) uses the invoking buffer's project.
 ---@param opts IaraSearchRequest?
-function M.open(opts) end
+---@param directory string?
+function M.open(opts, directory) end
 
 ---Restore the previous request controls, chain, and selection intent,
 ---then rerun (results are never reused). `Space fr`.
