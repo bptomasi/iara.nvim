@@ -363,6 +363,217 @@ T["Esc returns to Normal and Ctrl+c reaches the program"] = function()
   eq(run("return alive(registry.list()[1])"), true)
 end
 
+local function open_zsh()
+  if vim.fn.executable("zsh") == 0 then
+    MiniTest.skip("zsh is unavailable")
+  end
+  local dir = helpers.temp_dir()
+  helpers.write_file(
+    dir .. "/.zshrc",
+    table.concat({
+      "PROMPT='iara-vi> '",
+      "bindkey -v",
+      "KEYTIMEOUT=1",
+      "",
+    }, "\n")
+  )
+  local session = run(
+    [[
+    local dir = ...
+    vim.env.ZDOTDIR = dir
+    vim.o.shell = vim.fn.exepath("zsh")
+    require("iara.core.keymaps").setup({})
+    edit(dir)
+    local editor = vim.api.nvim_get_current_win()
+    local file = vim.api.nvim_get_current_buf()
+    terminal.toggle_main()
+    return { editor = editor, file = file,
+      win = vim.api.nvim_get_current_win(),
+      buf = vim.api.nvim_get_current_buf() }
+  ]],
+    dir
+  )
+  run("wait_text(..., 'iara%-vi>')", session.buf)
+  return session
+end
+
+local function capture_clipboard()
+  run([[
+    local function copy(lines)
+      _G.clipboard_text = table.concat(lines, "\n")
+    end
+    local function paste()
+      return { { "" }, "v" }
+    end
+    vim.g.clipboard = {
+      name = "Iara test",
+      copy = { ["+"] = copy, ["*"] = copy },
+      paste = { ["+"] = paste, ["*"] = paste },
+    }
+    require("iara.core.options").setup({})
+  ]])
+end
+
+local function wait_clipboard(expected)
+  eq(
+    run(
+      [[
+    local expected = ...
+    vim.wait(1000, function() return clipboard_text == expected end)
+    return clipboard_text
+  ]],
+      expected
+    ),
+    expected
+  )
+end
+
+T["editor yanks go to the system clipboard provider"] = function()
+  capture_clipboard()
+  child.api.nvim_buf_set_lines(0, 0, -1, false, { "copied word" })
+  child.type_keys("0ye")
+  wait_clipboard("copied")
+end
+
+T["zsh yanks reach the clipboard and keep the shell register"] = function()
+  if vim.fn.executable("base64") == 0 then
+    MiniTest.skip("base64 is unavailable")
+  end
+  capture_clipboard()
+  local session = open_zsh()
+  child.type_keys("i", "echo ímpar beta", "<Esc>")
+  eq(wait_mode("nt"), "nt")
+  child.type_keys("0wyw")
+  wait_clipboard("ímpar ")
+  child.type_keys("0wy$")
+  wait_clipboard("ímpar beta")
+  child.type_keys("yy")
+  wait_clipboard("echo ímpar beta")
+  child.type_keys("0wyw")
+  wait_clipboard("ímpar ")
+  child.type_keys("0p")
+  local pasted =
+    run("return wait_text(..., 'eímpar cho ímpar beta')", session.buf)
+  match(pasted, "eímpar cho ímpar beta")
+  child.type_keys("V", "y")
+  wait_clipboard("iara-vi> eímpar cho ímpar beta\n")
+  eq(run("return alive(registry.list()[1])"), true)
+  eq(child.api.nvim_get_current_buf(), session.buf)
+end
+
+T["Alt-Esc enables zsh Vi editing while Esc leaves input"] = function()
+  local bufnr = open_zsh().buf
+  child.type_keys("i", "echo abXcd unwanted keep", "<A-Esc>")
+  eq(wait_mode("t"), "t")
+  child.lua("vim.wait(30)")
+  child.type_keys("0fXxfudwA")
+  child.type_keys(" with spaces", "<CR>")
+  local output = run("return wait_text(..., '\\nabcd keep with spaces')", bufnr)
+  match(output, "\nabcd keep with spaces")
+  child.type_keys("echo pending", "<Esc>")
+  eq(wait_mode("nt"), "nt")
+  child.type_keys(" tn")
+  eq(wait_mode("nt"), "nt")
+  eq(#run("return registry.list()"), 2)
+  eq(run("return vim.api.nvim_get_current_buf()") == bufnr, false)
+end
+
+T["Esc enables word motions and deletions in the zsh prompt"] = function()
+  local bufnr = open_zsh().buf
+  child.type_keys("i", "alpha betaX gamma", "<Esc>")
+  eq(wait_mode("nt"), "nt")
+  child.type_keys("0wex0wbdwI")
+  eq(wait_mode("t"), "t")
+  child.type_keys("echo ", "<CR>")
+  local output = run("return wait_text(..., '\\nbeta gamma')", bufnr)
+  match(output, "\nbeta gamma")
+
+  child.type_keys("echo discarded", "<Esc>")
+  eq(wait_mode("nt"), "nt")
+  child.type_keys("ddI")
+  eq(wait_mode("t"), "t")
+  child.type_keys("echo replacement", "<CR>")
+  output = run("return wait_text(..., '\\nreplacement')", bufnr)
+  match(output, "\nreplacement")
+  eq(output:find("\ndiscarded", 1, true), nil)
+end
+
+local inserts = MiniTest.new_set({
+  parametrize = { { "echo 134", "1234" }, { "echo 界134", "界1234" } },
+})
+T["zsh prompt cursor"] = inserts
+
+inserts["Esc and i insert at the visible cursor"] = function(command, result)
+  local bufnr = open_zsh().buf
+  child.type_keys("i", command, "<Esc>")
+  eq(wait_mode("nt"), "nt")
+  child.type_keys("h")
+  local aligned = run(
+    [[
+      local command = ...
+      return vim.wait(1000, function()
+        local col = vim.api.nvim_win_get_cursor(0)[2]
+        local line = vim.api.nvim_get_current_line()
+        return line:find(command, 1, true)
+          and line:sub(col + 1, col + 1) == "3"
+      end, 10)
+    ]],
+    command
+  )
+  eq(aligned, true)
+  child.type_keys("i")
+  eq(wait_mode("t"), "t")
+  child.type_keys("2", "<CR>")
+  local output = run(
+    "local buf, result = ...; return wait_text(buf, result)",
+    bufnr,
+    "\n" .. result
+  )
+  match(output, "\n" .. result)
+end
+
+T["one Esc restores native motions in terminal scrollback"] = function()
+  local session = open_zsh()
+  local command = "seq 61 100; echo 'alpha beta gamma'; echo scrollback-ready"
+  child.type_keys("i", command, "<CR>")
+  run("wait_text(..., '\\nscrollback%-ready')", session.buf)
+  child.type_keys("<Esc>", "gg0", "2l", "h", "j", "k")
+  eq(wait_mode("nt"), "nt")
+  eq(child.api.nvim_win_get_cursor(0), { 1, 1 })
+  child.type_keys("<C-u>", "<C-f>")
+  eq(child.api.nvim_win_get_cursor(0)[1] > 1, true)
+  eq(run("return alive(registry.list()[1])"), true)
+  child.type_keys("gg", "/^73$", "<CR>", "V", "y")
+  eq(run([[return vim.fn.getreg('"')]]), "73\n")
+  child.type_keys("/^alpha beta gamma$", "<CR>", "w", "e", "b")
+  eq(child.api.nvim_win_get_cursor(0)[2], 6)
+end
+
+T["one Esc lets zsh switch windows and buffers"] = function()
+  local session = open_zsh()
+  local idle = run("return vim.on_key()")
+  child.type_keys("i", "echo pending", "<Esc>")
+  eq(run("return vim.on_key()"), idle + 1)
+  child.type_keys("<C-w>p")
+  eq(child.api.nvim_get_current_win(), session.editor)
+  eq(run("return vim.on_key()"), idle)
+  child.type_keys("<C-w>p")
+  eq(child.api.nvim_get_current_win(), session.win)
+  eq(run("return vim.on_key()"), idle + 1)
+  child.type_keys("<Tab>")
+  eq(child.api.nvim_get_current_buf(), session.file)
+  child.type_keys("<C-^>")
+  eq(child.api.nvim_get_current_buf(), session.buf)
+  child.type_keys("A")
+  eq(wait_mode("t"), "t")
+  eq(run("return vim.on_key()"), idle)
+  child.type_keys(" input", "<CR>")
+  local output = run("return wait_text(..., '\\npending input')", session.buf)
+  match(output, "\npending input")
+  child.type_keys("<Esc>", ":buffer " .. session.file, "<CR>")
+  eq(child.api.nvim_get_current_buf(), session.file)
+end
+
 T[":IaraTermExit leaves terminal input from a mapping"] = function()
   run("edit(...)", helpers.temp_dir())
   run([[
@@ -391,7 +602,7 @@ T["terminal input has no leader mappings"] = function()
     table.sort(lhs)
     return lhs
   ]])
-  eq(maps, { "<c-h>", "<c-j>", "<c-k>", "<c-l>", "<esc>", "<f7>" })
+  eq(maps, { "<c-h>", "<c-j>", "<c-k>", "<c-l>", "<esc>", "<f7>", "<m-esc>" })
 end
 
 T["entering a hidden terminal buffer does not start input"] = function()
@@ -578,6 +789,7 @@ T["personal keymaps replace or remove the defaults"] = function()
   start_with_keymaps({
     ["n <F7>"] = false,
     ["n <C-d>"] = false,
+    ["t <A-Esc>"] = false,
     ["t <F7>"] = false,
     ["t <Esc>"] = false,
     ["t <C-h>"] = false,
@@ -589,6 +801,7 @@ T["personal keymaps replace or remove the defaults"] = function()
       normal = vim.fn.maparg("<F7>", "n"),
       leader = vim.fn.maparg("<leader>tt", "n", false, true).desc,
       eof = vim.fn.maparg("<C-d>", "n"),
+      shell_escape = vim.fn.maparg("<A-Esc>", "t"),
       f7 = vim.fn.maparg("<F7>", "t"),
       escape = vim.fn.maparg("<Esc>", "t"),
       left = vim.fn.maparg("<C-h>", "t"),
@@ -597,6 +810,7 @@ T["personal keymaps replace or remove the defaults"] = function()
   eq(state.normal, "")
   eq(state.leader, "Toggle main terminal")
   eq(state.eof, "")
+  eq(state.shell_escape, "")
   eq(state.f7, "")
   eq(state.escape, "")
   eq(state.left, "")
@@ -772,10 +986,12 @@ T["a shown panel moves to the configured side in a new tab"] = function()
   })
 end
 
-local eof = MiniTest.new_set({ parametrize = { { false }, { true } } })
+local eof = MiniTest.new_set({
+  parametrize = { { "input" }, { "normal" }, { "switched" } },
+})
 T["shell EOF"] = eof
 
-eof["Ctrl+D closes the panel and disposes it"] = function(switch_windows)
+eof["Ctrl+D closes the panel and disposes it"] = function(from)
   run("edit(...)", helpers.temp_dir())
   run([[
     require("iara.core.keymaps").setup({})
@@ -786,16 +1002,17 @@ eof["Ctrl+D closes the panel and disposes it"] = function(switch_windows)
   eq(wait_mode("t"), "t")
   local bufnr = run("return vim.api.nvim_get_current_buf()")
   run("wait_text(..., '%$')", bufnr)
-  if switch_windows then
+  if from == "normal" then
+    child.type_keys("<Esc>")
+    eq(wait_mode("nt"), "nt")
+  elseif from == "switched" then
     child.type_keys("<C-h>")
     eq(wait_mode("n"), "n")
     eq(run("return vim.api.nvim_get_current_win()"), editor)
     child.type_keys("<C-l>")
     eq(wait_mode("nt"), "nt")
-    child.type_keys("<C-d>")
-  else
-    child.type_keys("<C-d>")
   end
+  child.type_keys("<C-d>")
   local state = wait_disposed()
   eq(state, { records = 0, panels = 0, current = editor, buftype = "" })
   eq(wait_mode("n"), "n")
@@ -804,6 +1021,44 @@ eof["Ctrl+D closes the panel and disposes it"] = function(switch_windows)
   child.type_keys("<F7>")
   eq(wait_mode("nt"), "nt")
   eq(run("return registry.list()[1].status"), "running")
+end
+
+local zsh_exit = MiniTest.new_set({
+  parametrize = {
+    { "normal", "" },
+    { "normal", "pending" },
+    { "input", "" },
+    { "input", "pending" },
+  },
+})
+T["zsh exit"] = zsh_exit
+
+zsh_exit["Ctrl+D exits at the prompt"] = function(from, command)
+  local session = open_zsh()
+  local marker = helpers.temp_dir() .. "/executed"
+  child.type_keys("i")
+  if command == "pending" then
+    child.type_keys("touch " .. vim.fn.shellescape(marker))
+  end
+  if from == "normal" then
+    child.type_keys("<Esc>")
+    eq(wait_mode("nt"), "nt")
+  else
+    eq(wait_mode("t"), "t")
+  end
+  child.type_keys("<C-d>")
+  eq(wait_disposed().records, 0)
+  eq(child.api.nvim_get_current_win(), session.editor)
+  eq(vim.uv.fs_stat(marker), nil)
+end
+
+T["Ctrl+D reaches a foreground program in zsh"] = function()
+  local bufnr = open_zsh().buf
+  child.type_keys("i", "echo ready; cat; echo finished", "<CR>")
+  run("wait_text(..., '\\nready')", bufnr)
+  child.type_keys("<C-d>")
+  run("wait_text(..., '\\nfinished')", bufnr)
+  eq(run("return alive(registry.list()[1])"), true)
 end
 
 T["a nonzero exit such as 130 also closes the panel"] = function()

@@ -180,6 +180,36 @@ T["the shell status line shows the input and Normal modes"] = function()
   eq(screen:find(INPUT_EXIT_HINT, 1, true), nil)
 end
 
+T["Esc edits the live zsh prompt in the side panel"] = function()
+  if vim.fn.executable("zsh") == 0 then
+    MiniTest.skip("zsh is unavailable")
+  end
+  local rc = "PROMPT='iara-zsh> '\nKEYTIMEOUT=1\n"
+  helpers.write_file(project .. "/.zshrc", rc)
+  child:lua(
+    [[
+    vim.env.ZDOTDIR = ...
+    vim.o.shell = vim.fn.exepath("zsh")
+    vim.cmd.IaraTermPosition("right")
+    vim.cmd.IaraTermFocus()
+  ]],
+    { project }
+  )
+  settled({ "iara-zsh> ", " NORMAL " })
+  child:input("iecho abXcd<Esc>2hx")
+  local screen = settled({ "echo abcd", " NORMAL " })
+  eq(screen:find("E21", 1, true), nil)
+  child:input("i")
+  wait_mode("t")
+  child:input("-<CR>")
+  child:wait(function(c)
+    return c:lua([[
+      local lines = vim.api.nvim_buf_get_lines(0, 0, -1, false)
+      return vim.tbl_contains(lines, "ab-cd")
+    ]])
+  end)
+end
+
 T["Claude in a centered float with a straight titled border"] = function()
   child:lua("vim.cmd('IaraAgent claude float')")
   wait_mode("nt")

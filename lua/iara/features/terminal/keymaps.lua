@@ -2,10 +2,12 @@
 ---
 --- Normal mode gets F7 and the `Space t` group. Iara-owned terminals
 --- also get F7 and window navigation during input.
---- Esc returns to Normal mode and Ctrl+d sends EOF from either mode.
+--- Esc returns to Normal mode. Alt+Esc passes an Escape byte to the job.
+--- Ctrl+d sends EOF from both modes.
 --- A `config.keymaps` entry for the same "<mode> <lhs>" (a replacement
 --- or `false`) wins over these defaults.
 local M = {}
+local shell_vi = require("iara.features.terminal.shell_vi")
 
 local TO_NORMAL = [[<C-\><C-n>]]
 M.EXIT_INPUT_DESC = "Leave terminal input"
@@ -123,7 +125,15 @@ function M.setup(terminal, keymaps)
     end
   end
   if not user_owns("t", "<Esc>") then
-    vim.keymap.set("t", "<Esc>", TO_NORMAL, { desc = M.EXIT_INPUT_DESC })
+    vim.keymap.set("t", "<Esc>", function()
+      shell_vi.leave_input(vim.api.nvim_get_current_buf())
+      return TO_NORMAL
+    end, { desc = M.EXIT_INPUT_DESC, expr = true })
+  end
+  if not user_owns("t", "<A-Esc>") then
+    vim.keymap.set("t", "<A-Esc>", "<Esc>", {
+      desc = "Send Escape to the terminal",
+    })
   end
 end
 

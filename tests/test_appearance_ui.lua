@@ -782,7 +782,8 @@ local TERMINAL_SHORTCUTS = [[
 vim.opt.runtimepath:prepend(%q)
 vim.opt.runtimepath:prepend(%q)
 vim.g.mapleader = " "
-vim.o.shell = "/bin/sh"
+vim.o.shell = %q
+vim.env.ZDOTDIR = %q
 require("iara.core.term_retention").setup({})
 require("iara.features.terminal").setup({})
 require("iara.features.search.keymaps").setup({})
@@ -797,20 +798,41 @@ local function in_terminal_mode(mode)
   end)
 end
 
-T["leader opens real pickers from the Iara terminal panel"] = function()
+local function start_terminal_for_shortcuts(shell, target)
+  local executable = vim.fn.exepath(shell)
+  if executable == "" then
+    MiniTest.skip(shell .. " is unavailable")
+  end
   local file = lua_file()
-  local target = "terminal-shortcut-target.txt"
-  helpers.write_file(vim.fs.joinpath(vim.fs.dirname(file), target), "test\n")
+  local dir = vim.fs.dirname(file)
+  helpers.write_file(vim.fs.joinpath(dir, target), "test\n")
+  helpers.write_file(dir .. "/.zshrc", "PROMPT='iara-shortcuts> '\n")
   local which_key = pinned_plugin("folke/which-key.nvim")
   local snacks = pinned_plugin("folke/snacks.nvim")
-  start({ file = file, before = TERMINAL_SHORTCUTS:format(which_key, snacks) })
+  start({
+    file = file,
+    before = TERMINAL_SHORTCUTS:format(which_key, snacks, executable, dir),
+  })
   wait_file_screen()
   child:input("<F7>")
   eq(in_terminal_mode("nt"), true)
-  eq(
-    child:lua([[return require("iara.core.root").resolve(0).path]]),
-    vim.fs.dirname(file)
-  )
+  eq(child:lua([[return require("iara.core.root").resolve(0).path]]), dir)
+  if shell == "zsh" then
+    child:wait_screen("iara-shortcuts>")
+    child:input("iecho pending<Esc>")
+    eq(in_terminal_mode("nt"), true)
+    child:wait_screen("echo pending")
+  end
+end
+
+local terminal_shortcuts = MiniTest.new_set({
+  parametrize = { { "sh" }, { "zsh" } },
+})
+T["terminal shortcuts"] = terminal_shortcuts
+
+terminal_shortcuts["leader opens real pickers"] = function(shell)
+  local target = "terminal-shortcut-target.txt"
+  start_terminal_for_shortcuts(shell, target)
   child:input("<Space>")
   eq(has(child:wait_screen("Esc close"), "Esc close"), true)
   child:input("ff")
@@ -822,9 +844,23 @@ T["leader opens real pickers from the Iara terminal panel"] = function()
   eq(has(child:wait_screen("choose"), "Terminal"), true)
   child:input("<Esc>")
   eq(in_terminal_mode("nt"), true)
+  if shell == "zsh" then
+    child:input("A-safe<CR>")
+    eq(
+      wait_for(function(c)
+        return c:lua([[
+        local lines = vim.api.nvim_buf_get_lines(0, 0, -1, false)
+        return vim.tbl_contains(lines, "pending-safe")
+      ]])
+      end),
+      true
+    )
+    child:input("<Esc>")
+    eq(in_terminal_mode("nt"), true)
+  end
   child:input("<Space>tn")
-  local opened = child:wait_screen("Terminal 2 · sh")
-  assert(has(opened, "Terminal 2 · sh"), opened)
+  local title = "Terminal 2 · " .. shell
+  assert(has(child:wait_screen(title), title))
   eq(in_terminal_mode("nt"), true)
   child:input("i")
   eq(in_terminal_mode("t"), true)

@@ -10,6 +10,7 @@
 local M = {}
 
 local retention = require("iara.core.term_retention")
+local shell_vi = require("iara.features.terminal.shell_vi")
 
 ---Session limits from ARCH, Terminal and agent lifecycle.
 M.LIMITS = { scrollback = 10000, running = 8, retained = 4 }
@@ -266,7 +267,7 @@ local function start_job(record, bufnr)
   local opts = {
     term = true,
     cwd = record.cwd,
-    env = next(record.env) and record.env or nil,
+    env = shell_vi.environment(record),
     on_exit = exit_handler(record.id, record.generation),
   }
   local ok, job = pcall(vim.api.nvim_buf_call, bufnr, function()

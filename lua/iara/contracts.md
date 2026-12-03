@@ -1373,8 +1373,13 @@ Commands: `:IaraTermToggle`, `:IaraTermFocus`, `:IaraTermNew`, `:IaraTermSplit`,
 `:IaraTermRestart`, `:IaraTermDispose`, `:IaraTermPosition [side]`.
 Iara opens and focuses terminals in Normal mode, with the editor's
 Normal mappings. `i` enters Terminal mode and `Esc` or `Ctrl-\ Ctrl-n`
-returns to Normal mode. `Ctrl-d` sends EOF from both modes. Directional
-mappings leave input when moving focus. `Space ts` and `Space t-`
+returns to Normal mode. `Ctrl-d` exits at a managed zsh prompt from either
+mode, including with pending input. Running programs receive the EOF key.
+`Alt-Esc` sends Escape in Terminal mode. On a managed zsh prompt, `Esc` enters
+Vi command editing via ZLE. Native ZLE yanks send OSC 52 to Neovim's
+clipboard provider when `base64` is available. Scrollback uses native
+Normal-mode navigation. Directional mappings leave input when moving
+focus. `Space ts` and `Space t-`
 position the Normal cursor near the shell prompt once output arrives.
 The selector lists Iara sessions and other loaded terminal buffers in
 all tabs. A native terminal is focused in its existing window or shown

@@ -436,18 +436,27 @@ symlinks.
 | `Space tv` | `:IaraTermPosition` | Move the panel to the next position |
 | | `:IaraTermPosition top` | Panel at a position (see below) |
 | `Esc` (terminal) | `:IaraTermExit` | Enter Terminal-Normal mode |
-| `Ctrl-d` | | Send EOF to the terminal program |
+| `Alt-Esc` (terminal) | | Send Escape to the running program |
+| `Ctrl-d` (normal and terminal) | | Exit zsh or send EOF to the program |
 | | `:IaraTermStop` | Stop this terminal's job |
 | | `:IaraTermRestart` | Restart this terminal |
 | | `:IaraTermDispose` | Remove this exited terminal |
 
 Iara opens and focuses terminals in Normal mode. Use `Space tn` or
 other editor shortcuts directly. Press `i` to send input to the program
-and `Esc` to return to Normal mode. The status line shows `NORMAL` or
-`TERMINAL` as you switch. `Ctrl-d` sends EOF from either mode, and
-`Ctrl-c` goes to the program while it has input. `Ctrl-h/j/k/l` leave
-terminal input and move to a neighboring window. With no window in
-that direction, the key goes to the program.
+and `Esc` to return to Normal mode. At a managed zsh prompt, edit the
+pending command with Vi keys such as `h`, `l`, `w`, `b`, `x`, `dw`, and
+`dd`. `i` inserts at the shell cursor and `I` inserts at the beginning
+of the line. Use `j`, `k`, `gg`, search, or the mouse wheel to move into
+scrollback, where Visual mode and yanks work on the terminal output.
+Yanks from the prompt (`yw`, `yy`, `y$`) also copy to Neovim's configured
+system clipboard when `base64` and a clipboard provider are available.
+Window, buffer, and `Space` shortcuts work from Normal mode throughout.
+`Ctrl-d` exits at a managed zsh prompt from either mode, even with a
+pending command. While a program is running, it receives the EOF key.
+While sending input, `Alt-Esc` sends Escape to the running program.
+`Ctrl-h/j/k/l` can leave terminal input and move to a neighboring window.
+With no window in that direction, the key goes to the program.
 
 By default shells share one panel and agent sessions share another, so a
 shell at the bottom and Claude Code at the right can be visible together. Each

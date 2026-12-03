@@ -17,6 +17,7 @@
 local keymaps = require("iara.features.terminal.keymaps")
 local panel = require("iara.features.terminal.panel")
 local registry = require("iara.features.terminal.registry")
+local shell_vi = require("iara.features.terminal.shell_vi")
 local root = require("iara.core.root")
 local title = require("iara.features.terminal.title")
 
@@ -546,6 +547,7 @@ local function on_terminal_changed(args)
     return
   end
   if data.status == "running" and record.bufnr then
+    shell_vi.attach(record)
     keymaps.map_buffer(M, record.bufnr)
   end
   if data.status == "exited" and close_on_exit and SHELL_ROLES[record.role] then
