@@ -294,8 +294,8 @@ personal disables override named project settings. Whole lists are replaced.
 The leader is `Space`. Pause after pressing it to see the available key
 groups and their icons. Press `Space ?`, `Space wK`, or run
 `:IaraKeys [query]` to search mappings by key, action, or mode. The guide
-includes global and current-buffer mappings, including keys without
-`Space`, grouped by category. Press `Ctrl-g` to see each category and
+includes global, current-buffer, and search picker shortcuts grouped
+by category. Press `Ctrl-g` to see each category and
 its shortcut count. Choose a category and press `i` to search within
 it. Select **All** to reset the filter. The details pane explains the
 selected action and its scope. `Enter` focuses that pane and `F1`
@@ -308,6 +308,7 @@ opens Neovim's index of built-in commands.
 | `Space ff` | `:IaraFiles [name]` | Find files by name (fuzzy) |
 | `Space fw` | `:IaraGrep [text]` | Find text in files (literal or regex) |
 | `Space fa` | | Find files, including hidden and ignored |
+| `Space fi` | | Find files, including ignored |
 | `Space fr` | `:IaraSearchResume` | Resume the last search |
 
 The picker opens in Normal mode with the cursor in the search field.
@@ -339,7 +340,8 @@ Movement skips the file headers of Find in files. In both modes:
 | `Ctrl-g` | Next step: grep the files found, or filter files by name |
 | `Ctrl-o`, or `Backspace` on an empty prompt | Back to the previous step |
 | `Alt-g` | Path glob; offers a typed `*.lua` (empty clears) |
-| `Alt-h` / `Alt-i` | Toggle hidden / ignored files |
+| `Alt-h` | Show or hide hidden paths |
+| `Alt-i` | Show or hide paths excluded by `.gitignore` and other ignore rules |
 | `Alt-r` | Toggle literal or regex text matching |
 | `Alt-c` | Cycle case: smart, sensitive, insensitive |
 | `Alt-s` | Cycle scope: root, file directory, file |

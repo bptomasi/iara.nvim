@@ -265,25 +265,27 @@ T["the footer keeps the most useful hints that fit"] = function()
   local wide = text_of(view.footer("files", 1, 120))
   eq(
     wide,
-    " ⏎ open · C-g grep files · A-g glob · Tab select · C-q quickfix "
+    " ⏎ open · A-i show ignored · C-g grep files"
+      .. " · A-g glob · Tab select · C-q quickfix "
   )
   local chained = text_of(view.footer("content", 2, 120))
-  match(chained, "^ ⏎ open · C%-o back · C%-g filter names ")
+  match(chained, " C%-o back · C%-g filter names ")
   local narrow = text_of(view.footer("files", 1, 30))
-  eq(narrow, " ⏎ open · C-g grep files ")
+  eq(narrow, " ⏎ open · A-i show ignored ")
 end
 
 T["the Normal mode footer leads with the list keys"] = function()
   local wide = text_of(view.footer("files", 1, 120, true))
   eq(
     wide,
-    " j/k move · i insert · ⏎ open · q close · C-g grep files"
-      .. " · Tab select · p preview "
+    " j/k move · A-i show ignored · i insert · ⏎ open · q close"
+      .. " · C-g grep files · Tab select · p preview "
   )
   local chained = text_of(view.footer("content", 2, 120, true))
-  match(chained, " q close · C%-o back · C%-g filter names ")
+  match(chained, " A%-i show ignored · C%-o back ")
+  match(chained, " q close · C%-g filter names ")
   local narrow = text_of(view.footer("files", 1, 40, true))
-  eq(narrow, " j/k move · i insert · ⏎ open ")
+  eq(narrow, " j/k move · A-i show ignored ")
 end
 
 T["no matches is centered and offers the switches still off"] = function()

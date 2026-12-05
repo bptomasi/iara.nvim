@@ -18,6 +18,7 @@ local chain = require("iara.features.search.chain")
 local icons = require("iara.core.icons")
 local layout = require("iara.features.picker.layout")
 local modal = require("iara.features.picker.modal")
+local relative_to = require("iara.core.root").relative_path
 
 local M = {}
 
@@ -59,7 +60,7 @@ local SPINNER =
   { "⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏" }
 local SPINNER_MS = 80
 local LOCATION_WIDTH = 9
-local MAX_HINTS = 5
+local MAX_HINTS = 6
 
 ---Define the fallback links without replacing a theme's groups.
 function M.define_highlights()
@@ -545,8 +546,8 @@ function M.chips(request, root_path)
   end
   local scope = request.scope
   if scope.kind ~= "root" then
-    local relative = vim.fs.relpath(root_path, scope.path) or scope.path
-    local shown = M.display_path(relative)
+    local relative = relative_to(root_path, scope.path) or scope.path
+    local shown = M.display_path(relative == "" and "." or relative)
     -- (S9) A directory scope reads as its path: `· lua/iara/core/`.
     table.insert(
       chips,
@@ -642,21 +643,35 @@ local function insert_hints(mode, depth)
   return list
 end
 
+---Label the action the switch will take when pressed.
+function M.ignored_hint(ignored)
+  return { "A-i", ignored and "hide ignored" or "show ignored" }
+end
+
 ---Footer chunks: the most useful key hints of the prompt's mode that
----fit in `width` columns (at most five in Insert mode).
+---fit in `width` columns.
 ---@param mode "files"|"content"|nil
 ---@param depth integer Chain depth.
 ---@param width integer
 ---@param normal boolean? The prompt is in Normal mode (UX4).
+---@param ignored_hint string[]? Hint for the ignored-path switch.
 ---@return table[] chunks
-function M.footer(mode, depth, width, normal)
+function M.footer(mode, depth, width, normal, ignored_hint)
+  local hint = ignored_hint or M.ignored_hint(false)
   if not normal then
-    local hints = vim.list_slice(insert_hints(mode, depth), 1, MAX_HINTS)
-    return modal.footer(hints, width)
+    local hints = insert_hints(mode, depth)
+    table.insert(hints, 2, hint)
+    return modal.footer(vim.list_slice(hints, 1, MAX_HINTS), width)
   end
   local extra = chain_hints(mode, depth)
+  local back = depth > 1 and table.remove(extra, 1) or nil
   vim.list_extend(extra, { { "Tab", "select" }, { "p", "preview" } })
-  return modal.footer(modal.normal_hints(extra), width)
+  local hints = modal.normal_hints(extra)
+  table.insert(hints, 2, hint)
+  if back then
+    table.insert(hints, 3, back)
+  end
+  return modal.footer(hints, width)
 end
 
 return M

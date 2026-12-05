@@ -30,6 +30,7 @@ local picker_layout = require("iara.features.picker.layout")
 local picker_modal = require("iara.features.picker.modal")
 local picker_open = require("iara.features.picker.open")
 local picker_preview = require("iara.features.picker.preview")
+local shortcuts = require("iara.features.search.shortcuts")
 local view = require("iara.features.search.view")
 
 local M = {}
@@ -198,9 +199,10 @@ local function draw_frame(state, force)
   result_title(state, not on_preview, force)
   preview_title(state, on_preview, force)
   local depth, normal = #state.chain.steps, state.modal.normal
-  local mode = state.snapshot.request.mode
-  local footer = state.dir and dir_step.footer(normal, width)
-    or view.footer(mode, depth, width, normal)
+  local request = state.snapshot.request
+  local ignored = view.ignored_hint(request.ignored)
+  local footer = state.dir and dir_step.footer(normal, width, ignored)
+    or view.footer(request.mode, depth, width, normal, ignored)
   picker_layout.set_footer(picker, footer)
 end
 
@@ -864,20 +866,15 @@ local function keys(insert)
   local own = {
     ["<c-g>"] = key("iara_chain"),
     ["<c-o>"] = key("iara_back"),
-    ["<a-g>"] = key("iara_glob"),
-    ["<a-h>"] = key("iara_hidden"),
-    ["<a-i>"] = key("iara_ignored"),
-    ["<a-r>"] = key("iara_regex"),
-    ["<a-c>"] = key("iara_case"),
-    ["<a-s>"] = key("iara_scope"),
-    ["<a-d>"] = key("iara_dir"),
-    ["<a-x>"] = key("iara_scope_root"),
     ["<a-f>"] = false,
     ["<S-CR>"] = false,
     ["<C-Up>"] = false,
     ["<C-Down>"] = false,
     ["<c-r>#"] = false,
   }
+  for _, shortcut in ipairs(shortcuts) do
+    own[shortcut.key] = key(shortcut.action)
+  end
   result = vim.tbl_extend("force", result, own)
   result.h = { "iara_dir_up", mode = "n" }
   result["-"] = { "iara_dir_parent", mode = "n" }

@@ -824,21 +824,18 @@ T["Esc leaves Insert mode and keeps the picker open"] = function()
   open({ mode = "files", query = "needle", case = "sensitive" })
   child.type_keys("i")
   eq(mode(), "i")
-  match(footer(), "^ ⏎ open · C%-g grep files ")
+  match(footer(), "^ ⏎ open · A%-i show ignored ")
   normal_mode()
   eq(child.lua_get("T.picker() ~= nil"), true)
   eq(child.bo.filetype, "snacks_picker_input")
   match(child.lua_get("T.status()"), "^ NORMAL  2 files")
   match(child.wo.statuscolumn, "❮")
-  match(
-    footer(),
-    "^ j/k move · i insert · ⏎ open · q close · C%-g grep files "
-  )
+  match(footer(), "^ j/k move · A%-i show ignored · i insert ")
   child.type_keys("i")
   eq(mode(), "i")
   eq(child.lua_get("T.status()"), "2 files ")
   match(child.wo.statuscolumn, "❯")
-  match(footer(), "^ ⏎ open · C%-g grep files ")
+  match(footer(), "^ ⏎ open · A%-i show ignored ")
 end
 
 T["the list window conceals nothing"] = function()

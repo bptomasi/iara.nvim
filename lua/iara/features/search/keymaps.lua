@@ -2,7 +2,8 @@
 ---
 --- `Space ff` finds files by name, `Space fw` finds text in files, and
 --- `Space fa` finds files by name including hidden and ignored files
---- (symlinks are still not followed); `Space fr` resumes the last search
+--- (symlinks are still not followed). `Space fi` includes ignored paths
+--- with hidden paths off. `Space fr` resumes the last search
 --- (task UX1). Mappings are normal mode only. A `config.keymaps` entry
 --- for the same "<mode> <lhs>" (a replacement or `false`) wins over these
 --- defaults; core keymaps (F6) applies it.
@@ -38,6 +39,12 @@ M.MAPPINGS = {
     lhs = "<leader>fa",
     desc = "Find files, including hidden and ignored",
     request = { mode = "files", hidden = true, ignored = true },
+  },
+  {
+    mode = "n",
+    lhs = "<leader>fi",
+    desc = "Find files, including ignored",
+    request = { mode = "files", ignored = true },
   },
   {
     mode = "n",

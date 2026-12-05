@@ -60,7 +60,7 @@ local function start_in_directory(request, directory)
   if
     not request.scope
     and path ~= project.path
-    and vim.fs.relpath(project.path, path)
+    and root.relative_path(project.path, path)
   then
     request = vim.tbl_extend("force", request, {
       scope = { kind = "directory", path = path },

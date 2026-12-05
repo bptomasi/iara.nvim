@@ -1,8 +1,9 @@
---- Search editor mappings and open Neovim's built-in command index.
+--- Search editor and picker shortcuts and open Neovim's command index.
 local M = {}
 local categories = require("iara.features.keymap_categories")
 local descriptions = require("iara.features.keymap_descriptions")
 local neovim = require("iara.features.keymap_neovim")
+local search_shortcuts = require("iara.features.search.shortcuts")
 local MAP_MODES = { "n", "x", "s", "o", "i", "c", "t", "l" }
 local CATEGORY_KEY = "<c-g>"
 local CATEGORY_WIDTH = #"Diagnostics"
@@ -60,7 +61,7 @@ local function key_label(raw)
 end
 
 local function detail(item, map, explanation)
-  local scope = map.buffer > 0 and "Current buffer" or "Global"
+  local scope = map.scope or (map.buffer > 0 and "Current buffer" or "Global")
   local icon = categories.style(item.category)
   local rows = { item.description, "" }
   if explanation then
@@ -68,7 +69,7 @@ local function detail(item, map, explanation)
   end
   vim.list_extend(rows, {
     "Keys    " .. item.keys,
-    "Mode    " .. item.mode_name,
+    "Mode    " .. (map.scope and "Normal / Insert" or item.mode_name),
     "Group   " .. icon .. " " .. item.category,
     "Scope   " .. scope,
   })
@@ -89,6 +90,9 @@ local function detail(item, map, explanation)
 end
 
 local function describe(map)
+  if map.scope then
+    return map.desc, map.detail
+  end
   local desc = map.desc
   if desc and desc ~= "" then
     local label, explanation = neovim.get(desc)
@@ -109,14 +113,16 @@ local function add_details(item)
   local raw = map.lhsraw or vim.keycode(map.lhs)
   local label, explanation = describe(map)
   item.keys = key_label(raw)
-  item.mode_name = MODES[map.mode] or map.mode
+  item.mode_name = map.scope and "Picker" or MODES[map.mode] or map.mode
   item.description = label
-  item.category = categories.get(raw, map.desc or label)
+  item.category = map.scope and "Files"
+    or categories.get(raw, map.desc or label)
   item.text = table.concat({
     item.keys,
     item.mode_name,
     item.category,
     item.description,
+    map.scope or "",
     explanation or "",
     map.desc or map.rhs or "",
   }, " ")
@@ -154,6 +160,22 @@ local function vim_commands(picker)
   end)
 end
 
+local function add_search_shortcuts(items)
+  if not require("iara.config").enabled("features.search") then
+    return
+  end
+  for _, shortcut in ipairs(search_shortcuts) do
+    items[#items + 1] = {
+      item = {
+        lhs = shortcut.key,
+        desc = shortcut.label,
+        detail = shortcut.detail,
+        scope = shortcut.scope or "Find files / Find in files",
+      },
+    }
+  end
+end
+
 local function catalog()
   local source = require("snacks.picker.source.vim")
   local items = source.keymaps({
@@ -162,6 +184,7 @@ local function catalog()
     ["local"] = true,
     plugs = false,
   })
+  add_search_shortcuts(items)
   local groups = { All = {} }
   for _, item in ipairs(items) do
     if add_details(item) ~= false then
@@ -248,7 +271,8 @@ local function picker_options(query, shortcuts, modal, layout, state)
     show_empty = true,
     finder = function(opts)
       return vim.tbl_filter(function(item)
-        return item.item.buffer > 0 and opts["local"]
+        return item.item.scope ~= nil
+          or item.item.buffer > 0 and opts["local"]
           or item.item.buffer == 0 and opts.global
       end, shortcuts.groups[shortcuts.current])
     end,

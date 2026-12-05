@@ -131,6 +131,25 @@ T["Find files limits and resumes a search below the Git root"] = function()
   eq(child.lua([[return require("iara.core.root").resolve(0).path]]), root)
 end
 
+T["Space fi includes ignored paths in the working directory"] = function()
+  setup("{}")
+  local root = project()
+  eq(helpers.run({ "git", "init", "-q", root }).code, 0)
+  local dir = root .. "/Documentação"
+  helpers.write_file(root .. "/.gitignore", "/Documentação/generated/\n")
+  helpers.write_file(dir .. "/manual.md", "")
+  helpers.write_file(dir .. "/generated/result.md", "")
+  helpers.write_file(dir .. "/generated/.hidden", "")
+  child.cmd("cd " .. vim.fn.fnameescape(dir))
+  child.type_keys(" ff")
+  eq(listed_files(), { "Documentação/manual.md" })
+  child.type_keys(" fi")
+  eq(vim.fn.sort(listed_files()), {
+    "Documentação/generated/result.md",
+    "Documentação/manual.md",
+  })
+end
+
 T["Space fr resumes the last search"] = function()
   setup("{}")
   local _, file = project()

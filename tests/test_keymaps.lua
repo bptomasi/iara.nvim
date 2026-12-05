@@ -315,6 +315,26 @@ guide["explains built-in LSP actions in plain language"] = function()
   eq(editor:wait([[return vim.bo.filetype == "help"]]), true)
 end
 
+guide["lists the search pickers' Alt shortcuts with their scope"] = function()
+  editor:lua("vim.cmd.enew(); vim.cmd.IaraKeys()")
+  eq(
+    editor:wait(PICKER .. [[
+    local found = {}
+    for item in p:iter() do
+      if item.mode_name == "Picker" and item.category == "Files" then
+        found[item.keys:lower()] = item.preview.text
+      end
+    end
+    local ignored = found["alt+i"]
+    return vim.tbl_count(found) == 8
+      and ignored:find("Show or hide ignored paths", 1, true) ~= nil
+      and ignored:find("Scope   Find files / Find in files", 1, true) ~= nil
+      and found["alt+r"]:find("Scope   Find in files", 1, true) ~= nil
+  ]]),
+    true
+  )
+end
+
 local function choose_category(name)
   open_categories()
   eq(

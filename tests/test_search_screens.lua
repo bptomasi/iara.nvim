@@ -218,7 +218,7 @@ T["an empty Find files lists the project's files"] = function()
   eq(order[1] > 0, true)
   eq(order, vim.fn.sort(vim.list_slice(order), "n"))
   has(text, preview_pill("src/pages/Home.tsx"))
-  match(text, "j/k move · i insert · ⏎ open")
+  match(text, "j/k move · A%-i show ignored · i insert · ⏎ open")
   for _, debug in ipairs({ "Best 200", "idle", "0/200", "|", "glob:" }) do
     eq(text:find(debug, 1, true), nil)
   end
@@ -281,7 +281,7 @@ T["switch chips appear only when not at their default"] = function()
   search({ mode = "content", hidden = true, regex = true }, "use")
   local text = wait_screen("matches in")
   has(text, "─ Find in files · hidden · regex ─")
-  eq(text:find("ignored", 1, true), nil)
+  eq(text:find(" · ignored", 1, true), nil)
   eq(text:find("case", 1, true), nil)
 end
 
@@ -305,7 +305,7 @@ T["Esc shows the list keys in Normal mode, in equal panes"] = function()
   child:input("<Esc>")
   local text = wait_screen("NORMAL")
   match(text, "❮")
-  match(text, "j/k move · i insert · ⏎ open")
+  match(text, "j/k move · A%-i show ignored · i insert · ⏎ open")
   -- The list and the preview are equally wide, side by side.
   local left, right = pane_corners(text)
   eq(right - left, (WIDTH - 2 * left) / 2)
@@ -315,7 +315,7 @@ T["Esc shows the list keys in Normal mode, in equal panes"] = function()
   record("Find files in Normal mode (UX4)", "IARA_UX4_SCREENS")
   child:input("i")
   wait_gone("NORMAL")
-  match(screen(), "⏎ open · C%-g grep files")
+  match(screen(), "⏎ open · A%-i show ignored · C%-g grep files")
 end
 
 T["Find in files in Normal mode skips file headers"] = function()

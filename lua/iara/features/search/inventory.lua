@@ -6,7 +6,7 @@
 --- whitelist hidden paths without `--hidden`. A path glob builds `G` with
 --- `--hidden --no-ignore` and the eligible set is `E ∩ G`, so a positive
 --- glob can never widen eligibility. `.git` and worktree administration
---- paths are excluded last. Negative globs prune ordinary scope prefixes
+--- paths are excluded last. Negative globs prune literal scope prefixes
 --- while leaving ripgrep in charge of which ancestors it may enter.
 ---
 --- A path is admitted once it passed every check of its walk and, with a
@@ -23,6 +23,7 @@
 --- visibility, so a glob change walks only `G`.
 --- See contracts.md, section 9.2.
 local slots = require("iara.features.search.slots")
+local relative_to = require("iara.core.root").relative_path
 
 local M = {}
 
@@ -40,6 +41,8 @@ M.LIMITS = {
   stream_bytes = 256 * 1024 * 1024,
 }
 local MAX_GLOB_BYTES = 1024
+---Keep generated argument lists bounded even for unusually deep scopes.
+local MAX_SCOPE_GLOBS = 512
 ---An unterminated walk output tail above this is no retainable path.
 local MAX_FRAME_BYTES = 64 * 1024
 ---A `.git` file larger than this is not a gitfile worth parsing.
@@ -62,19 +65,6 @@ end
 
 local function is_under(path, prefix)
   return path == prefix or vim.startswith(path, prefix .. "/")
-end
-
----Root-relative form of the absolute `path`, "" for the root itself, nil
----when `path` lies outside the root.
-local function relative_to(root, path)
-  path = vim.fs.normalize(path)
-  if path == root then
-    return ""
-  end
-  local prefix = root == "/" and "/" or root .. "/"
-  if vim.startswith(path, prefix) then
-    return path:sub(#prefix + 1)
-  end
 end
 
 local function read_small_file(path)
@@ -466,17 +456,36 @@ local function new_walk(name, keep)
   }
 end
 
----Exclude siblings at the first differing character or length. Positive
----glob overrides or explicit path operands could admit ignored directories.
-local function prune_component(flags, parent, component)
-  local prefix = parent
-  for index = 1, #component do
-    local char = component:sub(index, index)
-    flags[#flags + 1] = "--glob=!" .. prefix .. "[!" .. char .. "]*"
-    if index > 1 then
-      flags[#flags + 1] = "--glob=!" .. prefix
+local function literal_char(char)
+  if char == " " then
+    return "[ ]"
+  end
+  return (char:gsub("[\\%[%]*?{}]", "\\%0"))
+end
+
+local function utf8_chars(component)
+  local chars = vim.tbl_map(vim.fn.nr2char, vim.fn.str2list(component))
+  if table.concat(chars) == component then
+    return chars
+  end
+end
+
+---Exclude siblings at the first differing byte or length. Ripgrep's
+---classes and ? match bytes. At a character boundary only a leading byte
+---is possible in a valid UTF-8 name. Inside that character, a class made
+---from C2 plus the desired continuation byte matches just that tail byte:
+---C2 itself cannot be a continuation.
+local function prune_component(flags, prefix, chars)
+  for index, char in ipairs(chars) do
+    for byte = 1, #char do
+      local partial = prefix .. string.rep("?", byte - 1)
+      local class = byte == 1 and char or string.char(0xC2, char:byte(byte))
+      flags[#flags + 1] = "--glob=!" .. partial .. "[!" .. class .. "]*"
+      if index > 1 or byte > 1 then
+        flags[#flags + 1] = "--glob=!" .. partial
+      end
     end
-    prefix = prefix .. (char == " " and "[ ]" or char)
+    prefix = prefix .. literal_char(char)
   end
   flags[#flags + 1] = "--glob=!" .. prefix .. "?*"
   return prefix .. "/"
@@ -492,18 +501,22 @@ local function scope_flags(root, scope)
   end
   local flags, parent = {}, "/"
   for component in relative:gmatch("[^/]+") do
-    -- Character classes in ripgrep match bytes. Keep the exact path
-    -- predicate for names that cannot be safely pruned this way.
-    if not component:match("^[A-Za-z0-9_. -]+$") or #flags > 256 then
+    if #flags + 2 * #component > MAX_SCOPE_GLOBS then
       break
     end
-    parent = prune_component(flags, parent, component)
+    -- Ripgrep's glob arguments must be UTF-8. The exact path predicate
+    -- still applies to names containing arbitrary filesystem bytes.
+    local chars = utf8_chars(component)
+    if not chars then
+      break
+    end
+    parent = prune_component(flags, parent, chars)
   end
   return flags
 end
 
 local function new_build(spec, glob, on_done, on_progress)
-  local root = vim.fs.normalize(spec.root)
+  local root = vim.fs.normalize(spec.root, { expand_env = false })
   local build = {
     root = root,
     hidden = spec.hidden == true,

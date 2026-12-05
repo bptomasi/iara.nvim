@@ -92,6 +92,14 @@ T["a cached subtree validates parent ignore rules"] = function()
   eq(walks, 2)
 end
 
+T["Find files keeps the literal spelling of the working directory"] = function()
+  local name = "Documentação ($HOME)"
+  helpers.write_file(root .. "/" .. name .. "/manual.md", "needle")
+  current = search.open({ mode = "files" }, root .. "/" .. name)
+  eq(current:snapshot().request.scope.path, root .. "/" .. name)
+  eq(paths(current), { name .. "/manual.md" })
+end
+
 T["file creation, rename, and removal invalidate reuse"] = function()
   reopen()
   helpers.write_file(root .. "/empty/new.txt", "needle")

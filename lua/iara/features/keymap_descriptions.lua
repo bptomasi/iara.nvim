@@ -51,12 +51,14 @@ local DETAILS = {
     .. " highlights the argument being edited, if the server supports it.",
   ["Next signature"] = "Cycles through the overloads in the signature popup."
     .. " The title shows which signature is active.",
-  ["Find files"] = "Searches filenames in the current project. Type parts"
-    .. " of the path and press Enter to open a match.",
+  ["Find files"] = "Searches filenames from the working directory."
+    .. " Press Alt+I to include ignored paths or Alt+D to choose a folder.",
   ["Find in files (grep)"] = "Searches file contents in the current project."
     .. " Enter opens a match at its line. Alt+R switches literal and regex.",
   ["Find files, including hidden and ignored"] = "Searches filenames across"
     .. " the project with dotfiles and ignored files included.",
+  ["Find files, including ignored"] = "Searches from the working directory"
+    .. " with ignore rules bypassed. Alt+H also includes hidden paths.",
   ["Resume the last search"] = "Reopens your previous file or text search"
     .. " with its query, scope, filters, and selection.",
   ["Toggle file explorer"] = "Shows or hides the sidebar file tree."

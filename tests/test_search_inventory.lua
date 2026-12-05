@@ -209,6 +209,47 @@ T["scope"]["a small subtree stays within its own stream budget"] = function()
   eq({ result.state, result.paths }, { "complete", { "work/src/chosen.lua" } })
 end
 
+T["scope"]["prunes UTF-8 and glob characters in literal names"] = function()
+  local root = helpers.temp_dir()
+  local relative = "Documentação 😺/r[1] (review) {*}?/a[1].lua"
+  helpers.write_file(root .. "/" .. relative, "")
+  local siblings = {
+    "Documentacão 😺",
+    "Documentação 😸",
+    "Documentação 😺 extra",
+    "Documentação 😺/r1 (review) {* }?",
+    "Documentação 😺/r[1] (review) {*}?/a1.lua",
+    "Documentação 😺/r[1] (review) {*}?/a[1].lua~",
+  }
+  for _, sibling in ipairs(siblings) do
+    local path = root .. "/" .. sibling
+    helpers.write_file(path .. "/very-long-name.txt", "")
+  end
+  local old = inventory.LIMITS.stream_bytes
+  inventory.LIMITS.stream_bytes = 90
+  local ok, result = pcall(build, {
+    root = root,
+    scope = { kind = "file", path = root .. "/" .. relative },
+    glob = "*.lua",
+  })
+  inventory.LIMITS.stream_bytes = old
+  assert(ok, result)
+  eq({ result.state, result.paths }, { "complete", { relative } })
+end
+
+T["scope"]["keeps inherited ignores for accented folders"] = function()
+  local root = helpers.temp_dir()
+  vim.fn.mkdir(root .. "/.git", "p")
+  helpers.write_file(root .. "/.gitignore", "/Documentação/\n")
+  helpers.write_file(root .. "/Documentação/guia/introdução.md", "")
+  local scope = { kind = "directory", path = root .. "/Documentação/guia" }
+  eq(build({ root = root, scope = scope }).paths, {})
+  eq(
+    build({ root = root, scope = scope, ignored = true }).paths,
+    { "Documentação/guia/introdução.md" }
+  )
+end
+
 T["scope"]["admits a hidden ignored file only with both switches"] = function()
   local m = manifest()
   local scope = { kind = "file", path = m.root .. "/.env" }

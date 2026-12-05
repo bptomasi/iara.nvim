@@ -37,11 +37,11 @@ end
 ---so new files in missing directories and removed directories still
 ---resolve through their surviving ancestors.
 local function nearest_existing(path)
-  local current = vim.fs.normalize(path)
+  local current = vim.fs.normalize(path, { expand_env = false })
   while true do
     local real = uv.fs_realpath(current)
     if real and is_directory(real) then
-      return vim.fs.normalize(real)
+      return vim.fs.normalize(real, { expand_env = false })
     end
     local parent = vim.fs.dirname(current)
     if parent == current then
@@ -105,7 +105,8 @@ end
 local function startup_root()
   local dir = require("iara").startup_dir()
   local real = uv.fs_realpath(dir)
-  return make_root(vim.fs.normalize(real or dir), "startup")
+  local path = vim.fs.normalize(real or dir, { expand_env = false })
+  return make_root(path, "startup")
 end
 
 ---Directory the search starts from, or nil when the buffer has no
@@ -139,6 +140,19 @@ end
 function M.from_directory(path)
   local dir = nearest_existing(path) or startup_root().path
   return project_at(dir) or make_root(dir, "cwd"), dir
+end
+
+---Path relative to a canonical root, or nil outside it. These are actual
+---filesystem paths, so a name containing `$` is kept verbatim.
+function M.relative_path(root, path)
+  path = vim.fs.normalize(path, { expand_env = false })
+  if path == root then
+    return ""
+  end
+  local prefix = root == "/" and "/" or root .. "/"
+  if vim.startswith(path, prefix) then
+    return path:sub(#prefix + 1)
+  end
 end
 
 ---The buffer's context root as a comparable value (only strings count;

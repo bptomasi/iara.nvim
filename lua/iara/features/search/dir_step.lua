@@ -21,6 +21,7 @@ local icons = require("iara.core.icons")
 local dirs = require("iara.features.search.dirs")
 local layout = require("iara.features.picker.layout")
 local modal = require("iara.features.picker.modal")
+local relative_to = require("iara.core.root").relative_path
 
 local M = {}
 
@@ -78,7 +79,7 @@ local function scope_dir(root, scope)
     return ""
   end
   local path = scope.kind == "file" and vim.fs.dirname(scope.path) or scope.path
-  return vim.fs.relpath(root, path) or ""
+  return relative_to(root, path) or ""
 end
 
 ---Open the step for `session` in the directory of its current scope.
@@ -93,7 +94,7 @@ function M.new(session, host)
     session = session,
     host = host,
     root = root,
-    from = from == "." and "" or from,
+    from = from,
     query = "",
     expanded = {},
     waiting = {},
@@ -609,9 +610,12 @@ local NORMAL_HINTS = {
 ---Footer chunks of the step's keys that fit in `width`.
 ---@param normal boolean
 ---@param width integer
+---@param ignored_hint string[]
 ---@return table[] chunks
-function M.footer(normal, width)
-  return modal.footer(normal and NORMAL_HINTS or INSERT_HINTS, width)
+function M.footer(normal, width, ignored_hint)
+  local hints = vim.list_slice(normal and NORMAL_HINTS or INSERT_HINTS)
+  table.insert(hints, normal and 4 or 3, ignored_hint)
+  return modal.footer(hints, width)
 end
 
 ---Prompt status: a spinner while the tree loads, then the count.

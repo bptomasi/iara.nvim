@@ -330,6 +330,22 @@ T["the chain keeps working within the scope"] = function()
   eq(child.lua_get("T.scope_rel()"), "src")
 end
 
+T["Alt-d starts in a scope with a literal dollar sign"] = function()
+  local root = helpers.temp_dir()
+  local name = "Documentação ($HOME)"
+  local path = root .. "/" .. name .. "/manual.md"
+  vim.fn.mkdir(root .. "/.git", "p")
+  helpers.write_file(path, "manual")
+  child.lua("vim.cmd.edit(vim.fn.fnameescape(...))", { path })
+  open({
+    mode = "files",
+    scope = { kind = "directory", path = root .. "/" .. name },
+  })
+  eq(child.lua_get("T.title()"), " Find files · " .. name .. "/ ")
+  open_step()
+  has_row("entry:" .. name .. "/manual.md")
+end
+
 T["keys typed ahead of the directory listing are not lost"] = function()
   -- One input: the step opens and Enter arrives before its tree is
   -- listed (the listing is delivered on the event loop, after the
@@ -357,8 +373,10 @@ T["hidden and ignored directories follow the switches"] = function()
   has_row("dir:.config")
   eq(vim.tbl_contains(ids(), "dir:build"), false)
   eq(vim.tbl_contains(ids(), "dir:.git"), false)
+  match(child.lua_get("T.footer()"), "A%-i show ignored")
   child.type_keys("<A-i>")
   has_row("dir:build")
+  match(child.lua_get("T.footer()"), "A%-i hide ignored")
   eq(vim.tbl_contains(ids(), "dir:.git"), false)
   type_text("generated")
   has_row("dir:src/generated")
