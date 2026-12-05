@@ -7,6 +7,7 @@ local LEVELS = 64
 local WHITE = LEVELS - 1
 local MAX_EDGE = 4096
 local MAX_BYTES = 8 * 1024 * 1024
+local MAX_PIXELS = 12 * 1024 * 1024
 local INK_BLOCK = 48
 local floor = math.floor
 local color_codec
@@ -478,9 +479,9 @@ return function(
   if span.offset < 0 or span.rows < 6 or span.offset + span.rows > height then
     return
   end
-  if width * span.rows > 12 * 1024 * 1024 then
-    return
-  end
+  -- Return the leading bands if the window exceeds one worker's budget.
+  -- The cache requests the tail without converting the full zoomed page.
+  span.rows = math.min(span.rows, math.floor(MAX_PIXELS / (6 * width)) * 6)
   local image = prepare(path, width, height, page_width, span)
   if image then
     return encode(image, span)

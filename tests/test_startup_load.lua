@@ -77,4 +77,32 @@ T["startup still runs the steps that load at startup"] = function()
   eq(after_startup(loaded, "main.lua"), "true")
 end
 
+T["the release smoke check rejects missing enabled modules"] = function()
+  package.path = helpers.iara_dir .. "/scripts/?.lua;" .. package.path
+  local startup = require("bootstrap.startup")
+  local dir = helpers.temp_dir()
+  helpers.write_file(dir .. "/config/init.lua", "vim.loader.enable()")
+  helpers.write_file(dir .. "/config/lazy-lock.json", "{}")
+  helpers.write_file(
+    dir .. "/config/lua/iara/core/lazy.lua",
+    "return { missing = function() return {} end }"
+  )
+  local function check(run, step)
+    local status = {
+      mode = "full",
+      steps = { { name = "hooks.early", state = "unconfigured" }, step },
+    }
+    helpers.write_file(
+      dir .. "/config/lua/iara.lua",
+      "return { status = function() return " .. vim.inspect(status) .. " end }"
+    )
+    return pcall(startup.check, dir .. "/" .. run, dir, "candidate")
+  end
+  local name = "iara.features.pdf"
+  eq(check("disabled", { name = name, state = "disabled" }), true)
+  local ok, err = check("missing", { name = name, state = "missing" })
+  eq(ok, false)
+  helpers.expect_match(err.message, "iara%.features%.pdf is missing")
+end
+
 return T

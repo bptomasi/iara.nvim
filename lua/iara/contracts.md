@@ -415,7 +415,7 @@ Direct argv only (no shell), built on libuv handles available in Neovim
 ---acted; a step that was not needed is nil.
 ---@class IaraProcEscalation
 ---@field term number? SIGTERM sent to the process group (about 0).
----@field kill number? SIGKILL sent (the process had not exited).
+---@field kill number? SIGKILL sent to the remaining process group.
 ---@field close number? Owned pipes force-closed (EOF had not arrived).
 ---@field report number? Cleanup failure reported.
 
@@ -565,7 +565,8 @@ function M.compare(bufnr) end
 ---range) beside the buffer. Asynchronous; returns whether it started.
 ---Error codes: "no_conflict", "over_cap" (no 64 KiB left in the
 ---session cap), and through `on_done` "disk_unavailable" or
----"no_conflict" (the conflict changed meanwhile).
+---"no_conflict" (the conflict changed meanwhile), or "view_failed"
+---(the excerpt could not be opened).
 ---@param part "head"|"tail"|nil Default "head".
 ---@param on_done fun(ok: boolean, err: IaraError|nil)?
 ---@return boolean started
@@ -852,7 +853,8 @@ function M.match(query, candidates, opts) end
 ---@field request IaraSearchRequest
 ---@field root IaraRoot
 ---@field generation integer
----@field files { lane: IaraLaneState, records: IaraSearchRecord[] }
+---@field files { lane: IaraLaneState, revision: integer,
+---  records: IaraSearchRecord[] }
 ---@field content { lane: IaraLaneState, groups: { path: string,
 ---  records: IaraSearchRecord[] }[] }
 

@@ -16,6 +16,8 @@ end
 for _, step in ipairs(status and status.steps or {}) do
   if step.state == "failed" then
     table.insert(problems, step.name .. " failed: " .. tostring(step.error))
+  elseif step.state == "missing" and not step.name:match("^hooks%.") then
+    table.insert(problems, step.name .. " is missing")
   end
 end
 local lock_path = vim.fn.stdpath("config") .. "/lazy-lock.json"

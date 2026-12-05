@@ -70,16 +70,6 @@ local function record_title(record)
   )
 end
 
----@return IaraTerminalRecord|nil
-local function record_for(bufnr)
-  for _, record in ipairs(registry.list()) do
-    if record.bufnr == bufnr then
-      return record
-    end
-  end
-  return nil
-end
-
 ---Clean description of a terminal buffer; nil for other buffers.
 ---Previous transcripts of a restarted record read as exited.
 ---@param bufnr integer
@@ -91,7 +81,7 @@ function M.describe(bufnr)
   if vim.bo[bufnr].buftype ~= "terminal" then
     return nil
   end
-  local record = record_for(bufnr)
+  local record = registry.for_buffer(bufnr)
   if not record then
     local name = vim.api.nvim_buf_get_name(bufnr)
     local shell = native_program(name)

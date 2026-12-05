@@ -191,6 +191,10 @@ local function try_finish(job)
   if job.streams.stdout.open or job.streams.stderr.open then
     return
   end
+  -- Reaping the leader and draining its pipes do not reap its group.
+  if job.group_pending and uv.kill(-job.pid, 0) then
+    return
+  end
   job.completed = true
   close_handle(job.stdin)
   close_timers(job)
@@ -222,15 +226,19 @@ end
 
 ---Signal the whole process group: the child leads its own group, so
 ---descendants sharing our pipes are reached too.
----@return boolean sent False when the process had already exited.
+---@return boolean sent
 local function send_signal(job, signame)
-  if job.exited or not job.pid then
+  if not job.pid then
     return false
   end
-  if not uv.kill(-job.pid, signame) then
-    pcall(uv.process_kill, job.process, signame)
+  if uv.kill(-job.pid, signame) then
+    return true
   end
-  return true
+  if not job.exited then
+    local ok, sent = pcall(uv.process_kill, job.process, signame)
+    return ok and not not sent
+  end
+  return false
 end
 
 ---Cleanup is still unfinished: keep ownership (the handle stays live and
@@ -262,13 +270,18 @@ local function terminate(job, status, fields)
   if job.deadline then
     job.deadline:stop()
   end
-  if send_signal(job, "sigterm") then
+  job.group_pending = send_signal(job, "sigterm")
+  if job.group_pending then
     mark_step(job, "term")
   end
   after(job, ESCALATION.kill_ms, function()
-    if send_signal(job, "sigkill") then
+    if
+      (job.group_pending or not job.exited) and send_signal(job, "sigkill")
+    then
       mark_step(job, "kill")
     end
+    job.group_pending = false
+    try_finish(job)
   end)
   after(job, ESCALATION.close_ms, function()
     force_close_pipes(job)
@@ -389,7 +402,9 @@ local function on_process_exit(job, code, signal)
   end
   if not job.ending then
     after(job, NATURAL_CLOSE_MS, function()
-      force_close_pipes(job)
+      if not job.ending then
+        force_close_pipes(job)
+      end
     end)
   end
   try_finish(job)

@@ -394,6 +394,22 @@ end
 
 -- Conflict state ---------------------------------------------------------
 
+local function mark_view_stale(bufnr)
+  local view = state.views[bufnr]
+  if not view then
+    return
+  end
+  vim.schedule(function()
+    if state.views[bufnr] ~= view then
+      return
+    end
+    for _, win in ipairs(vim.fn.win_findbuf(view)) do
+      vim.wo[win].winbar =
+        "Disk changed again · reopen the comparison or excerpt to refresh"
+    end
+  end)
+end
+
 ---Create or refresh the conflict of `bufnr` after a disk change. A
 ---refresh during a burst of writes renews the snapshot silently.
 local function record_conflict(bufnr, deleted)
@@ -401,6 +417,7 @@ local function record_conflict(bufnr, deleted)
   local repeated = record ~= nil and record.deleted == deleted
   if record then
     release(record)
+    mark_view_stale(bufnr)
   else
     record = { bufnr = bufnr, reserved = 0 }
     state.conflicts[bufnr] = record
@@ -600,8 +617,7 @@ local function close_view(bufnr)
   end
 end
 
----Make `view` a read-only scratch copy that holds `bytes` of the session
----cap until it is wiped, however it is closed.
+---Make `view` a read-only scratch copy.
 local function fill_view(view, record, spec)
   local options = vim.bo[view]
   options.buftype = "nofile"
@@ -612,28 +628,20 @@ local function fill_view(view, record, spec)
   options.filetype = vim.bo[record.bufnr].filetype
   options.modifiable = false
   options.readonly = true
-  state.view_bytes[view] = spec.bytes
-  vim.api.nvim_create_autocmd("BufWipeout", {
-    group = GROUP,
-    buffer = view,
-    once = true,
-    callback = function()
-      release_view_bytes(view)
-    end,
-  })
 end
 
----Open a new tab with the buffer beside a read-only view described by
----`spec` ({ lines, name, bytes, diff, label? }). The caller reserved
----`spec.bytes` already.
-local function open_view(record, spec)
+local function mount_view(record, spec, opening)
+  opening.buf = vim.api.nvim_create_buf(false, true)
+  fill_view(opening.buf, record, spec)
   vim.cmd("tab split")
+  opening.tab = vim.api.nvim_get_current_tabpage()
   local source_win = vim.api.nvim_get_current_win()
   vim.api.nvim_win_set_buf(source_win, record.bufnr)
-  vim.cmd("vertical rightbelow new")
-  local view = vim.api.nvim_get_current_buf()
-  fill_view(view, record, spec)
-  state.views[record.bufnr] = view
+  vim.api.nvim_open_win(
+    opening.buf,
+    true,
+    { win = source_win, split = "right" }
+  )
   if spec.label then
     vim.wo.winbar = spec.label:gsub("%%", "%%%%")
   end
@@ -643,6 +651,35 @@ local function open_view(record, spec)
       vim.cmd.diffthis()
     end)
   end
+end
+
+---Transfer the caller's reservation to the view only after it opens.
+local function open_view(record, spec)
+  local opening = {}
+  local ok, problem = pcall(mount_view, record, spec, opening)
+  local view, tab = opening.buf, opening.tab
+  if not ok then
+    state.admitted.bytes = state.admitted.bytes - spec.bytes
+    if tab and vim.api.nvim_tabpage_is_valid(tab) then
+      vim.cmd(("%dtabclose!"):format(vim.api.nvim_tabpage_get_number(tab)))
+    end
+    if view and vim.api.nvim_buf_is_valid(view) then
+      vim.api.nvim_buf_delete(view, { force = true })
+    end
+    return false,
+      make_error("view_failed", "cannot open disk view: " .. problem)
+  end
+  vim.api.nvim_create_autocmd("BufWipeout", {
+    group = GROUP,
+    buffer = view,
+    once = true,
+    callback = function()
+      release_view_bytes(view)
+    end,
+  })
+  state.view_bytes[view] = spec.bytes
+  state.views[record.bufnr] = view
+  return true
 end
 
 local function over_cap_error(what)
@@ -656,7 +693,8 @@ end
 
 ---Open a read-only diff of the buffer against the disk snapshot. The
 ---view's copy counts against the session cap until it is closed.
----Error codes: "no_conflict", "snapshot_unavailable", "over_cap".
+---Error codes: "no_conflict", "snapshot_unavailable", "over_cap",
+---"view_failed".
 ---@param bufnr integer? Defaults to the current buffer.
 ---@return boolean ok
 ---@return IaraError|nil err
@@ -677,13 +715,12 @@ function M.compare(bufnr)
   if not reserve_bytes(record.reserved) then
     return false, over_cap_error("the comparison view")
   end
-  open_view(record, {
+  return open_view(record, {
     lines = disk_lines(record.text, bufnr),
     name = "iara-disk://" .. record.path,
     bytes = record.reserved,
     diff = true,
   })
-  return true
 end
 
 -- Partial excerpts and copies -----------------------------------------
@@ -772,13 +809,12 @@ local function show_excerpt(record, generation, err, excerpt)
     return false, make_error("disk_unavailable", "cannot read: " .. err)
   end
   close_view(record.bufnr)
-  open_view(record, {
+  return open_view(record, {
     lines = disk_lines(excerpt.text, record.bufnr),
     name = ("iara-disk-excerpt://%s:%d"):format(record.path, excerpt.first),
     bytes = LIMITS.excerpt_bytes,
     label = excerpt_label(excerpt),
   })
-  return true
 end
 
 ---Show an explicitly partial, read-only excerpt (at most 64 KiB, cut at
@@ -816,19 +852,40 @@ function M.excerpt(bufnr, part, on_done)
   return true
 end
 
----Create `path` exclusively, so an existing file is never replaced.
-local function create_unused(path)
-  local fd, message, name = uv.fs_open(path, "wx", tonumber("644", 8))
-  if fd then
-    uv.fs_close(fd)
-    return nil
+---Use Neovim's usual encoding and line endings, then publish exclusively.
+local function write_copy(bufnr, path)
+  local sibling = vim.fs.joinpath(vim.fs.dirname(path), ".iara-copy-XXXXXX")
+  local fd, temp = uv.fs_mkstemp(sibling)
+  if not fd then
+    return make_error("write_failed", "cannot prepare the copy: " .. temp)
   end
-  if name == "EEXIST" then
+  local closed, problem = uv.fs_close(fd)
+  if not closed then
+    uv.fs_unlink(temp)
+    return make_error("write_failed", problem)
+  end
+  local ok, write_err = pcall(vim.api.nvim_buf_call, bufnr, function()
+    vim.cmd.write({
+      args = { vim.fn.fnameescape(temp) },
+      bang = true,
+      mods = { keepalt = true, noautocmd = true, silent = true },
+    })
+  end)
+  local linked, link_err, code
+  if ok then
+    linked, link_err, code = uv.fs_link(temp, path)
+  end
+  uv.fs_unlink(temp)
+  if code == "EEXIST" then
     return make_error("path_exists", path .. " already exists")
   end
-  local err = make_error("write_failed", "cannot create the copy: " .. message)
-  err.uv_error = name
-  return err
+  if not linked then
+    local message = ("writing %s failed: %s"):format(
+      path,
+      write_err or link_err
+    )
+    return make_error("write_failed", message)
+  end
 end
 
 ---User-directed save-as: write the buffer text to `path`, which must not
@@ -855,17 +912,9 @@ function M.save_copy(bufnr, path)
     local message = "the copy must go to another path than the file"
     return false, make_error("invalid_path", message)
   end
-  local err = create_unused(path)
+  local err = write_copy(bufnr, path)
   if err then
     return false, err
-  end
-  local command = "silent keepalt noautocmd write! " .. vim.fn.fnameescape(path)
-  local ok, problem = pcall(vim.api.nvim_buf_call, bufnr, function()
-    vim.cmd(command)
-  end)
-  if not ok then
-    local message = ("writing %s failed: %s"):format(path, problem)
-    return false, make_error("write_failed", message)
   end
   return true, nil, { "diff", "-u", "--", record.path, path }
 end

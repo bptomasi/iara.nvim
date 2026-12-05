@@ -606,6 +606,36 @@ T["save_copy writes the buffer to an unused path only"] = function()
   eq(call("save_copy", bufnr, path)[2].code, "invalid_path")
 end
 
+T["save_copy can retry after a failed write"] = function()
+  local path = new_file("original\n")
+  local bufnr = open(path, "my edit")
+  helpers.write_file(path, "changed on disk\n")
+  check_until("IaraConflictDetected", bufnr)
+  local copy = helpers.temp_dir() .. "/copy with spaces.txt"
+  child.o.write = false
+  eq(call("save_copy", bufnr, copy)[2].code, "write_failed")
+  eq(vim.uv.fs_stat(copy), nil)
+  child.o.write = true
+  eq(call("save_copy", bufnr, copy)[1], true)
+  eq(read_file(copy), "my edit\n")
+end
+
+T["a failed split preserves the comparison quota"] = function()
+  local path = new_file("original\n")
+  local bufnr = open(path, "my edit")
+  helpers.write_file(path, block(960, 1000))
+  check_until("IaraConflictDetected", bufnr)
+  child.o.columns = 80
+  child.o.winwidth = 60
+  child.o.winminwidth = 60
+  for _ = 1, 4 do
+    eq(call("compare", bufnr)[2].code, "view_failed")
+    eq(#child.api.nvim_list_tabpages(), 1)
+  end
+  child.o.winminwidth = 1
+  eq(call("compare", bufnr)[1], true)
+end
+
 T["writing the buffer to another file keeps the conflict"] = function()
   local path = new_file("original\n")
   local bufnr = open(path, "my edit")

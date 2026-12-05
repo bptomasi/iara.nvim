@@ -136,14 +136,14 @@ function M.list()
   return newest_first(entries)
 end
 
-local function read_index(dir, id, saved, done)
-  uv.fs_open(dir .. "/" .. id .. ".jsonl", "r", 384, function(_, fd)
+local function read_async(file, limit, done)
+  uv.fs_open(file, "r", 384, function(err, fd)
     if not fd then
-      return done()
+      return done(nil, err)
     end
-    uv.fs_read(fd, INDEX_BYTES, 0, function(_, bytes)
+    uv.fs_read(fd, limit, 0, function(read_err, bytes)
       uv.fs_close(fd, function()
-        done(index(id, bytes, saved))
+        done(bytes, read_err)
       end)
     end)
   end)
@@ -176,8 +176,8 @@ local function read_records(dir, ids, saved, done)
     local id = ids[next_index]
     next_index = next_index + 1
     if id then
-      read_index(dir, id, saved[id] == true, function(entry)
-        entries[#entries + 1] = entry
+      read_async(dir .. "/" .. id .. ".jsonl", INDEX_BYTES, function(bytes)
+        entries[#entries + 1] = index(id, bytes, saved[id] == true)
         remaining = remaining - 1
         if remaining == 0 then
           done(newest_first(entries))
@@ -204,8 +204,7 @@ function M.list_async(done)
   end)
 end
 
-function M.read(id)
-  local bytes, err = read(path(id, ".jsonl"), RECORD_BYTES)
+local function decode_record(bytes, err)
   if not bytes then
     return nil, err
   end
@@ -218,6 +217,21 @@ function M.read(id)
     return record
   end
   return nil, "could not read the saved question and answer"
+end
+
+function M.read(id)
+  return decode_record(read(path(id, ".jsonl"), RECORD_BYTES))
+end
+
+---Read a bounded history record, then deliver it on the editor loop.
+function M.read_async(id, done)
+  read_async(
+    path(id, ".jsonl"),
+    RECORD_BYTES,
+    vim.schedule_wrap(function(...)
+      done(decode_record(...))
+    end)
+  )
 end
 
 local function remove(file)

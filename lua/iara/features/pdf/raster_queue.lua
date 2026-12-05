@@ -8,7 +8,7 @@ end
 local function urgent_raster(view, pages, visible)
   for index = 1, visible do
     local page = pages[index]
-    if not view.rasters[page] then
+    if not view.rasters[page] and view.raster_recovery[page] ~= false then
       return page
     end
   end
@@ -37,7 +37,11 @@ function M.first_idle(view, pages, visible, size_for)
   for index = visible + 1, #pages do
     local page = pages[index]
     local size = size_for(view, page)
-    if not view.rasters[page] and view.prefetch_failed[page] ~= size then
+    if
+      not view.rasters[page]
+      and view.raster_recovery[page] == nil
+      and view.prefetch_failed[page] ~= size
+    then
       return page, size
     end
   end
@@ -49,6 +53,7 @@ function M.batch_end(view, wanted, first, size, size_for)
     if
       not wanted[page]
       or view.rasters[page]
+      or view.raster_recovery[page] ~= nil
       or size_for(view, page) ~= size
       or view.prefetch_failed[page] == size
     then
@@ -60,6 +65,10 @@ function M.batch_end(view, wanted, first, size, size_for)
 end
 
 local function load_visible(view, pages, count, first, work)
+  local retry = view.raster_recovery[first]
+  if retry then
+    return work.load(view, first, false, retry)
+  end
   local size = work.adjacent_size(view, first)
   -- Page one can reuse the shared preview raster on the single-page path.
   if
@@ -96,6 +105,9 @@ function M.dispatch(view, pages, wanted, visible, neighbor, work)
     return load_visible(view, pages, visible, urgent, work)
   end
   if view.retiring or view.zoom_at or (view.detail and view.detail.work) then
+    return
+  end
+  if view.picture_retry and work.retry_picture(view) then
     return
   end
   local sharpen = work.sharpen(view, pages, visible)

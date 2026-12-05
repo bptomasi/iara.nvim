@@ -46,16 +46,6 @@ local function next_action()
   return action_generation
 end
 
----@return IaraTerminalRecord|nil
-local function record_for_buffer(bufnr)
-  for _, record in ipairs(registry.list()) do
-    if record.bufnr == bufnr then
-      return record
-    end
-  end
-  return nil
-end
-
 ---Show a record in the panel of its role and focus it. `position`, when
 ---given, is where that panel opens from now on.
 ---@return boolean shown
@@ -97,7 +87,7 @@ local function should_hide(win, project)
   if vim.api.nvim_get_current_win() == win then
     return true
   end
-  local shown = record_for_buffer(vim.api.nvim_win_get_buf(win))
+  local shown = registry.for_buffer(vim.api.nvim_win_get_buf(win))
   return shown == nil or shown.project == project
 end
 
@@ -455,9 +445,9 @@ end
 
 ---Record of the terminal in the current window, else of a panel.
 local function target_record()
-  local record = record_for_buffer(vim.api.nvim_get_current_buf())
+  local record = registry.for_buffer(vim.api.nvim_get_current_buf())
   local shown = shell_panel:buffer() or panel.agent:buffer()
-  return record or (shown and record_for_buffer(shown))
+  return record or (shown and registry.for_buffer(shown))
 end
 
 local function on_target(action)
@@ -599,7 +589,6 @@ function M.setup(config)
     return
   end
   configured = true
-  panel.set_title_provider(title.title)
   read_options(config)
   create_commands()
   create_autocmds()

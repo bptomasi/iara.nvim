@@ -157,17 +157,27 @@ local function stdout_stream(conversation, turn, handlers)
     max_bytes = M.LIMITS.stdout_bytes,
     max_line_bytes = M.LIMITS.line_bytes,
     on_data = function(lines)
+      if turn.status ~= "running" or turn.too_long then
+        return
+      end
+      local parts, size = {}, #turn.answer
       for _, line in ipairs(lines) do
         local event = decode(line)
         turn.error = event.error or turn.error
-        if event.text and turn.status == "running" then
-          turn.answer = turn.answer .. event.text
-          handlers.on_text(turn, event.text)
+        if event.text then
+          size = size + #event.text
+          if size > M.LIMITS.answer_bytes then
+            turn.too_long = true
+            conversation.job:cancel("answer_bytes")
+            break
+          end
+          parts[#parts + 1] = event.text
         end
       end
-      if #turn.answer > M.LIMITS.answer_bytes then
-        turn.too_long = true
-        conversation.job:cancel("answer_bytes")
+      if #parts > 0 then
+        local text = table.concat(parts)
+        turn.answer = turn.answer .. text
+        handlers.on_text(turn, text)
       end
     end,
   }

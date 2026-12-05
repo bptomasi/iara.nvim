@@ -177,7 +177,11 @@ local function changed(session)
   vim.schedule(function()
     session.notify_pending = false
     if not session.closed and session.subscriber then
-      session.subscriber(session:snapshot())
+      local snapshot = session:snapshot(session.subscriber_snapshot)
+      if session.subscriber_snapshot then
+        session.subscriber_snapshot = snapshot
+      end
+      session.subscriber(snapshot)
     end
   end)
 end
@@ -255,10 +259,25 @@ local function narrow(session, paths)
   return kept
 end
 
----Replace the file records with the current ranking.
-local function set_file_records(session)
+local function same_visible_matches(previous, current)
+  for index = 1, math.min(math.max(#previous, #current), FILE_LIMIT) do
+    if previous[index] ~= current[index] then
+      return false
+    end
+  end
+  return true
+end
+
+---Publish ranked files only when the displayed portion changed.
+local function set_file_records(session, matches)
   local files = session.files
+  local previous = files.top
+  files.top = merge_matches(previous, matches, FILE_LIMIT + 1)
+  if same_visible_matches(previous, files.top) then
+    return
+  end
   files.records, files.bytes = {}, 0
+  files.revision = files.revision + 1
   for index = 1, math.min(#files.top, FILE_LIMIT) do
     local record = file_record(session, files.top[index])
     files.records[index] = record
@@ -281,8 +300,7 @@ local function on_slice_ranked(session, last, ranked)
     files.paths = ranked.paths and vim.list_extend(files.paths, ranked.paths)
   end
   if #matches > 0 then
-    files.top = merge_matches(files.top, matches, FILE_LIMIT + 1)
-    set_file_records(session)
+    set_file_records(session, matches)
     changed(session)
   end
   pump_files(session)
@@ -521,6 +539,7 @@ local function fail_lanes(session, result)
   local files, content = session.files, session.content
   if is_loading(files) then
     files.records, files.top, files.lane.count = {}, {}, 0
+    files.revision = files.revision + 1
   end
   for _, holder in ipairs({ files, content }) do
     if is_loading(holder) then
@@ -737,6 +756,7 @@ local function rerun(session)
   session.files = {
     lane = new_lane(wants_files, FILE_LIMIT),
     records = {},
+    revision = 0,
     top = {},
     matched = 0,
     bytes = 0,
@@ -781,24 +801,40 @@ local function copy_lane(lane)
   }
 end
 
----Current request, lane states, and records of the current generation.
----Records are shared and must not be modified.
----@return IaraSearchSnapshot
-function Session:snapshot()
+local function copy_groups(content)
   local groups = {}
-  for index, group in ipairs(self.content.groups) do
+  for index, group in ipairs(content.groups) do
     groups[index] =
       { path = group.path, records = vim.list_slice(group.records) }
   end
+  return groups
+end
+
+---Current lane states and records. With a previous snapshot of this
+---session, reuse its unchanged, read-only lists.
+---@param previous IaraSearchSnapshot?
+---@return IaraSearchSnapshot
+function Session:snapshot(previous)
+  local files, content = self.files, self.content
+  local same = previous and previous.generation == self.generation
+  local same_files = same and previous.files.revision == files.revision
+  local same_content = same
+    and previous.content.lane.count == content.lane.count
+  local same_request = same and previous.request.focus == self.request.focus
   return {
-    request = vim.deepcopy(self.request),
+    request = same_request and previous.request or vim.deepcopy(self.request),
     root = self.root,
     generation = self.generation,
     files = {
-      lane = copy_lane(self.files.lane),
-      records = vim.list_slice(self.files.records),
+      lane = copy_lane(files.lane),
+      revision = files.revision,
+      records = same_files and previous.files.records
+        or vim.list_slice(files.records),
     },
-    content = { lane = copy_lane(self.content.lane), groups = groups },
+    content = {
+      lane = copy_lane(content.lane),
+      groups = same_content and previous.content.groups or copy_groups(content),
+    },
   }
 end
 
@@ -831,13 +867,15 @@ function Session:update(changes)
 end
 
 ---Set the single subscriber; changes are coalesced into one scheduled
----call with a fresh snapshot. Nil unsubscribes.
+---call with a fresh snapshot. Pass an initial snapshot to reuse its
+---unchanged lists. Nil unsubscribes.
 ---@param fn fun(snapshot: IaraSearchSnapshot)|nil
-function Session:on_change(fn)
+function Session:on_change(fn, previous)
   if fn ~= nil and type(fn) ~= "function" then
     error("search: on_change expects a function", 2)
   end
   self.subscriber = fn
+  self.subscriber_snapshot = fn and previous or nil
 end
 
 ---Request of the directory tree: the root scope under the current

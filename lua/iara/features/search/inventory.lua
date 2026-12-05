@@ -6,7 +6,8 @@
 --- whitelist hidden paths without `--hidden`. A path glob builds `G` with
 --- `--hidden --no-ignore` and the eligible set is `E ∩ G`, so a positive
 --- glob can never widen eligibility. `.git` and worktree administration
---- paths are excluded last, then the scope narrows the result.
+--- paths are excluded last. Negative globs prune ordinary scope prefixes
+--- while leaving ripgrep in charge of which ancestors it may enter.
 ---
 --- A path is admitted once it passed every check of its walk and, with a
 --- glob, appeared in both walks; admitted paths are reported as they
@@ -465,6 +466,42 @@ local function new_walk(name, keep)
   }
 end
 
+---Exclude siblings at the first differing character or length. Positive
+---glob overrides or explicit path operands could admit ignored directories.
+local function prune_component(flags, parent, component)
+  local prefix = parent
+  for index = 1, #component do
+    local char = component:sub(index, index)
+    flags[#flags + 1] = "--glob=!" .. prefix .. "[!" .. char .. "]*"
+    if index > 1 then
+      flags[#flags + 1] = "--glob=!" .. prefix
+    end
+    prefix = prefix .. (char == " " and "[ ]" or char)
+  end
+  flags[#flags + 1] = "--glob=!" .. prefix .. "?*"
+  return prefix .. "/"
+end
+
+local function scope_flags(root, scope)
+  if scope.kind == "root" then
+    return {}
+  end
+  local relative = relative_to(root, scope.path)
+  if not relative then
+    return { "--glob=!/*" }
+  end
+  local flags, parent = {}, "/"
+  for component in relative:gmatch("[^/]+") do
+    -- Character classes in ripgrep match bytes. Keep the exact path
+    -- predicate for names that cannot be safely pruned this way.
+    if not component:match("^[A-Za-z0-9_. -]+$") or #flags > 256 then
+      break
+    end
+    parent = prune_component(flags, parent, component)
+  end
+  return flags
+end
+
 local function new_build(spec, glob, on_done, on_progress)
   local root = vim.fs.normalize(spec.root)
   local build = {
@@ -539,14 +576,16 @@ function M.build(spec, on_done, on_progress)
     return handle
   end
   local base = spec.base
+  local pruning = scope_flags(build.root, spec.scope)
   if base and base.identity == build.identity then
     reuse_base(build, base)
   else
-    start_walk(build, build.walks.e, eligibility_flags(spec))
+    local flags = vim.list_extend(eligibility_flags(spec), pruning)
+    start_walk(build, build.walks.e, flags)
   end
   if glob then
     local flags = { "--hidden", "--no-ignore", "--glob=" .. glob }
-    start_walk(build, build.walks.g, flags)
+    start_walk(build, build.walks.g, vim.list_extend(flags, pruning))
   elseif build.walks.e.result then
     vim.schedule(function()
       complete_if_done(build)

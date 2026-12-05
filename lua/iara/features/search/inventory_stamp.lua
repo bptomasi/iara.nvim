@@ -267,13 +267,23 @@ end
 
 ---Validate a token or capture dependencies before starting a new walk.
 ---@return boolean hit, string token
-function M.check(root, hidden, ignored, rg, token)
+function M.check(root, scope, hidden, ignored, rg, token)
   local started = uv.hrtime()
   local canonical = assert(uv.fs_realpath(root))
+  local directory = canonical
+  if scope ~= "" then
+    local prefix = root == "/" and "/" or root .. "/"
+    if scope ~= root then
+      assert(scope:sub(1, #prefix) == prefix)
+      directory = join(canonical, scope:sub(#prefix + 1))
+      -- The walk does not follow symlinks when entering a subtree.
+      assert(uv.fs_realpath(scope) == directory)
+    end
+  end
   local env = environment()
   if
     token ~= ""
-    and matches(vim.mpack.decode(token), canonical, rg, env, started)
+    and matches(vim.mpack.decode(token), directory, rg, env, started)
   then
     return true, token
   end
@@ -282,10 +292,10 @@ function M.check(root, hidden, ignored, rg, token)
   if not ignored then
     global_rules(files, canonical, env)
   end
-  ancestors(files, canonical, ignored)
-  tree(files, canonical, hidden, ignored, started)
+  ancestors(files, directory, ignored)
+  tree(files, directory, hidden, ignored, started)
   return false,
-    vim.mpack.encode({ root = canonical, rg = rg, env = env, files = files })
+    vim.mpack.encode({ root = directory, rg = rg, env = env, files = files })
 end
 
 return M

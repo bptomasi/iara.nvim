@@ -453,6 +453,16 @@ function M.get(id)
   return record and vim.deepcopy(record) or nil
 end
 
+---Look up the live record by its current buffer without sorting the registry.
+---@return IaraTerminalRecord|nil record A copy, like get().
+function M.for_buffer(bufnr)
+  for _, record in pairs(records) do
+    if record.bufnr == bufnr then
+      return vim.deepcopy(record)
+    end
+  end
+end
+
 ---@param filter { project: string?, role: string?, status: string? }?
 ---@return IaraTerminalRecord[] records Copies sorted by id.
 function M.list(filter)

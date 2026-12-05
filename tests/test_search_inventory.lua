@@ -190,6 +190,25 @@ T["scope"]["cannot make an ignored directory eligible"] = function()
   eq(#ignored.paths > 0, true)
 end
 
+T["scope"]["a small subtree stays within its own stream budget"] = function()
+  local root = helpers.temp_dir()
+  helpers.write_file(root .. "/work/src/chosen.lua", "")
+  helpers.write_file(root .. "/work/src-other/unrelated.lua", "")
+  for index = 1, 60 do
+    helpers.write_file(root .. "/outside/file-" .. index .. ".lua", "")
+  end
+  local old = inventory.LIMITS.stream_bytes
+  inventory.LIMITS.stream_bytes = 100
+  local ok, result = pcall(build, {
+    root = root,
+    scope = { kind = "directory", path = root .. "/work/src" },
+    glob = "*.lua",
+  })
+  inventory.LIMITS.stream_bytes = old
+  assert(ok, result)
+  eq({ result.state, result.paths }, { "complete", { "work/src/chosen.lua" } })
+end
+
 T["scope"]["admits a hidden ignored file only with both switches"] = function()
   local m = manifest()
   local scope = { kind = "file", path = m.root .. "/.env" }

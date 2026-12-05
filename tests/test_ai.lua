@@ -42,7 +42,11 @@ case "$FAKE_MODE" in
     printf '"result":"Invalid API key. Please run /login"}\n'
     exit 1 ;;
   plain) echo "plain answer"; exit 0 ;;
-  long) delta "0123456789012345678901234567890123456789"; exec /bin/sleep 30 ;;
+  long)
+    delta "good"
+    delta "0123456789012345678901234567890123456789"
+    delta "also dropped"
+    exec /bin/sleep 30 ;;
   empty)
     echo "warning: quota low" >&2
     if [ "${0##*/}" = codex ]; then
@@ -626,6 +630,8 @@ T["stops an answer over the answer cap"] = function()
   ask_lines("Explain", " ac")
   eq(run("return wait_status(1, 'failed')"), "failed")
   match(run("return conversation_text()"), "the answer exceeded 0 KiB")
+  eq(run("return ai.current().conversation.turns[1].answer"), "good")
+  eq(run("return conversation_text():find('0123456789', 1, true)"), vim.NIL)
   eq(run("return require('iara.core.proc').active_count('iara-ai')"), 0)
 end
 
@@ -1201,6 +1207,53 @@ T["history survives the popup and opens at the selected answer"] = function()
       "Codex **answer**",
     }
   )
+end
+
+local HISTORY_PREVIEW_PROBE = [[
+    local history = require("iara.extras.ai.history")
+    local function save(question)
+      return assert(history.save({
+        question = question, answer = question, backend = "codex",
+      }, "sample.lua"))
+    end
+    local first, second = save("first"), save("second")
+    local opts, reads = nil, {}
+    package.loaded.snacks = {
+      picker = { pick = function(config) opts = config end },
+    }
+    history.read_async = function(id, callback)
+      assert(not reads[id], "repeated read")
+      reads[id] = callback
+    end
+    require("iara.extras.ai.history_picker").open()
+    assert(vim.wait(1000, function() return opts ~= nil end))
+    local lines = {}
+    local picker = { close = function(self) self.closed = true end }
+    local preview = {
+      reset = function() end, set_title = function() end,
+      set_lines = function(_, value) lines = value end,
+      highlight = function() end, win = { valid = function() return true end },
+    }
+    local function select_entry(id)
+      local item = { id = id, title = "Title", time = 0, source = "sample.lua" }
+      preview.item = item
+      opts.preview({ preview = preview, picker = picker, item = item })
+      assert(vim.wait(1000, function() return reads[id] ~= nil end))
+      return item
+    end
+    select_entry(first)
+    local item = select_entry(second)
+    opts.confirm(picker, item)
+    reads[first](assert(history.read(first)))
+    assert(#lines == 0, "stale preview published")
+    reads[second](assert(history.read(second)))
+    assert(vim.wait(1000, function() return vim.bo.filetype == "markdown" end))
+    return { lines[#lines], vim.fn.getline(".") }
+]]
+
+T["history shares reads and drops stale previews"] = function()
+  start()
+  eq(run(HISTORY_PREVIEW_PROBE), { "second", "second" })
 end
 
 T["opening a saved answer from the sidebar keeps the draft"] = function()

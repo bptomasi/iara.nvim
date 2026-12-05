@@ -73,7 +73,7 @@ M.STEPS = {
 
 ---@class IaraStepResult
 ---@field name string Module name, or "hooks.early"/"hooks.late".
----@field state "loaded"|"missing"|"failed"|"skipped"|"disabled"
+---@field state "loaded"|"missing"|"failed"|"skipped"|"disabled"|"unconfigured"
 ---@field error string|nil Message with traceback when state is "failed".
 
 ---@class IaraStatus
@@ -115,7 +115,7 @@ local function step_action(step, mode, composed)
   end
   if step.hook then
     local hook = composed.hooks[step.hook]
-    return hook, hook == nil and "missing" or nil
+    return hook, hook == nil and "unconfigured" or nil
   end
   if not module_installed(step.module) then
     return nil, "missing"

@@ -35,10 +35,14 @@ local function fake_rg(e_walk, g_walk)
   local dir = helpers.temp_dir()
   local script = table.concat({
     "#!/bin/sh",
-    'case " $* " in',
-    '  *" --files "*"--glob="*) ' .. (g_walk or "exit 0") .. " ;;",
-    '  *" --files "*) ' .. e_walk .. " ;;",
-    "esac",
+    'case " $* " in *" --files "*) ;; *) exit 1 ;; esac',
+    'for arg in "$@"; do',
+    '  case "$arg" in',
+    "    --glob=!/*) ;;", -- negative sibling-pruning flags
+    "    --glob=*) " .. (g_walk or "exit 0") .. " ;;",
+    "  esac",
+    "done",
+    e_walk,
     "exit 1",
   }, "\n")
   helpers.write_file(dir .. "/bin/rg", script .. "\n")

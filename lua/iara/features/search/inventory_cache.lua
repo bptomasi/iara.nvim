@@ -1,4 +1,4 @@
---- Reuse one bounded, complete root inventory across picker sessions.
+--- Reuse one bounded, complete inventory across picker sessions.
 --- A libuv worker validates its filesystem dependencies before reuse.
 --- Every miss uses the normal ripgrep walk and the same admission limits.
 local inventory = require("iara.features.search.inventory")
@@ -39,14 +39,16 @@ end
 local function identity(spec)
   return table.concat({
     spec.root,
+    spec.scope.kind,
+    spec.scope.path or "",
     tostring(spec.hidden),
     tostring(spec.ignored),
   }, "\0")
 end
 
-local function check_in_worker(module, root, hidden, ignored, rg, token)
+local function check_in_worker(module, root, scope, hidden, ignored, rg, token)
   local ok, hit, stamp = pcall(function()
-    return dofile(module).check(root, hidden, ignored, rg, token)
+    return dofile(module).check(root, scope, hidden, ignored, rg, token)
   end)
   return ok and hit or false, ok and stamp or nil
 end
@@ -104,6 +106,7 @@ local function check(request, rg)
     and worker:queue(
       stamp_module,
       spec.root,
+      spec.scope.path or "",
       spec.hidden == true,
       spec.ignored == true,
       rg,
@@ -127,13 +130,13 @@ local function check(request, rg)
   )
 end
 
----Build like inventory.build, with shared reuse for plain root requests.
+---Build like inventory.build, with shared reuse for unfiltered directories.
 ---@param spec IaraInventorySpec
 ---@param on_done fun(result: IaraInventory)
 ---@param on_progress fun(paths: string[])
 ---@return { cancel: fun(self) }
 function M.build(spec, on_done, on_progress)
-  if busy or spec.scope.kind ~= "root" or spec.glob or spec.base then
+  if busy or spec.scope.kind == "file" or spec.glob or spec.base then
     return inventory.build(spec, on_done, on_progress)
   end
   local rg = vim.fn.exepath("rg")

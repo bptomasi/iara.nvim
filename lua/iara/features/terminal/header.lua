@@ -252,6 +252,13 @@ function M.docked_chunks(description, width, focused, input)
   return left, right
 end
 
+local function docked_winbar(description, width, focused, input)
+  local left, right = M.docked_chunks(description, width, focused, input)
+  return statusline_text(left)
+    .. "%#IaraPanelHeader#%="
+    .. statusline_text(right)
+end
+
 ---Winbar of a docked panel showing `bufnr`; "" for other buffers.
 ---@param bufnr integer
 ---@param width integer
@@ -263,10 +270,7 @@ function M.winbar(bufnr, width, focused, input)
   if not description then
     return ""
   end
-  local left, right = M.docked_chunks(description, width, focused, input)
-  return statusline_text(left)
-    .. "%#IaraPanelHeader#%="
-    .. statusline_text(right)
+  return docked_winbar(description, width, focused, input)
 end
 
 ---Title chunks of a float `width` columns wide (inside the corners):
@@ -348,7 +352,7 @@ function M.decorate(win)
   end
   set_local(win, "winhighlight", SURFACE_HIGHLIGHT)
   local width = vim.api.nvim_win_get_width(win)
-  set_local(win, "winbar", M.winbar(bufnr, width, focused, input))
+  set_local(win, "winbar", docked_winbar(description, width, focused, input))
 end
 
 ---Remove the panel surface and header from a window that no longer

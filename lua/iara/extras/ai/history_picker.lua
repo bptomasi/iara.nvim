@@ -33,17 +33,38 @@ local function metadata(entry)
   return ("%s  ·  %s"):format(backend, os.date("%Y-%m-%d %H:%M", entry.time))
 end
 
-local function document(entry)
-  local record, err = history.read(entry.id)
-  if not record then
-    return nil, err
-  end
+local function document(entry, record)
   local lines = { "# Question", "", metadata(entry), entry.source, "" }
   vim.list_extend(lines, vim.split(record.question, "\n", { plain = true }))
   vim.list_extend(lines, { "", "## Answer", "" })
   local answer_row = #lines + 1
   vim.list_extend(lines, vim.split(record.answer, "\n", { plain = true }))
   return lines, answer_row, record.origin
+end
+
+---Records are written once under unique IDs. Share an in-flight read and
+---keep only the last selected record in memory.
+local function read_entry(state, entry, done)
+  local load = state.load
+  if load and load.id == entry.id then
+    if load.record then
+      return done(load.record)
+    end
+    load.waiters[#load.waiters + 1] = done
+    return
+  end
+  load = { id = entry.id, waiters = { done } }
+  state.load = load
+  history.read_async(entry.id, function(record, err)
+    load.record = record
+    if not record and state.load == load then
+      state.load = nil
+    end
+    for _, callback in ipairs(load.waiters) do
+      callback(record, err)
+    end
+    load.waiters = nil
+  end)
 end
 
 local function editor_window()
@@ -102,53 +123,78 @@ local function open_answer(lines, row, ref)
   return win
 end
 
-local function confirm(picker, entry, on_open)
+local function with_answer(picker, entry, state, action)
   if not entry then
     return
   end
-  local lines, row, ref = document(entry)
-  if not lines then
-    return warn(row)
-  end
-  if picker then
-    picker:close()
-  end
-  vim.schedule(function()
-    if open_answer(lines, row, ref) and on_open then
-      on_open()
+  local token = {}
+  state.action = token
+  read_entry(state, entry, function(record, err)
+    if state.action ~= token or picker and picker.closed then
+      return
     end
+    if not record then
+      return warn(err)
+    end
+    action(record)
   end)
 end
 
-local function open_source(picker, entry)
-  if not entry then
-    return
-  end
-  local record, err = history.read(entry.id)
-  if not record then
-    return warn(err)
-  end
-  if not origin.valid(record.origin) then
-    return warn("this answer has no saved source location")
-  end
-  picker:close()
-  vim.schedule(function()
-    go_source(record.origin, editor_window())
+local function confirm(picker, entry, state, on_open)
+  with_answer(picker, entry, state, function(record)
+    local lines, row, ref = document(entry, record)
+    if picker then
+      picker:close()
+    end
+    vim.schedule(function()
+      if open_answer(lines, row, ref) and on_open then
+        on_open()
+      end
+    end)
   end)
 end
 
-local function preview(ctx)
+local function open_source(picker, entry, state)
+  with_answer(picker, entry, state, function(record)
+    if not origin.valid(record.origin) then
+      return warn("this answer has no saved source location")
+    end
+    picker:close()
+    vim.schedule(function()
+      go_source(record.origin, editor_window())
+    end)
+  end)
+end
+
+local function preview(ctx, state)
   ctx.preview:reset()
   ctx.preview:set_title("Saved answer")
   local entry = ctx.item
-  local record, err = history.read(entry.id)
-  if not record then
-    return ctx.preview:notify(err, "warn")
+  local token = {}
+  state.preview = token
+  local function current()
+    return state.preview == token
+      and not ctx.picker.closed
+      and ctx.preview.item == entry
+      and ctx.preview.win:valid()
   end
-  local lines = { "# " .. entry.title, "", metadata(entry), entry.source, "" }
-  vim.list_extend(lines, vim.split(record.answer, "\n", { plain = true }))
-  ctx.preview:set_lines(lines)
-  ctx.preview:highlight({ ft = "markdown" })
+  vim.defer_fn(function()
+    if current() then
+      read_entry(state, entry, function(record, err)
+        if not current() then
+          return
+        end
+        if not record then
+          return ctx.preview:notify(err, "warn")
+        end
+        local lines =
+          { "# " .. entry.title, "", metadata(entry), entry.source, "" }
+        vim.list_extend(lines, vim.split(record.answer, "\n", { plain = true }))
+        ctx.preview:set_lines(lines)
+        ctx.preview:highlight({ ft = "markdown" })
+      end)
+    end
+  end, 35)
 end
 
 local function format(entry)
@@ -213,6 +259,10 @@ local function delete_entry(picker, entry, state)
     if not ok then
       return warn(err)
     end
+    if state.load and state.load.id == entry.id then
+      state.load = nil
+    end
+    state.preview, state.action = nil, nil
     state.entries = vim.tbl_filter(function(record)
       return record.id ~= entry.id
     end, state.entries)
@@ -222,7 +272,9 @@ end
 
 local function picker_actions(state, controls)
   local actions = controls:actions()
-  actions.iara_answer_source = open_source
+  actions.iara_answer_source = function(picker, entry)
+    open_source(picker, entry, state)
+  end
   actions.iara_save_answer = function(picker, entry)
     set_favorite(picker, entry, state)
   end
@@ -261,9 +313,11 @@ local function open_picker(snacks, query, entries, on_open)
       return items(state.entries, state.favorites)
     end,
     format = format,
-    preview = preview,
+    preview = function(ctx)
+      preview(ctx, state)
+    end,
     confirm = function(picker, entry)
-      confirm(picker, entry, on_open)
+      confirm(picker, entry, state, on_open)
     end,
     actions = picker_actions(state, controls),
     prompt = " ❯ ",
@@ -295,7 +349,7 @@ local function fallback(query, entries, on_open)
       return entry.title .. " · " .. vim.fs.basename(entry.source)
     end,
   }, function(entry)
-    confirm(nil, entry, on_open)
+    confirm(nil, entry, {}, on_open)
   end)
 end
 

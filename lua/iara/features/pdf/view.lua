@@ -225,6 +225,9 @@ local function discard(entry)
   end
   graphics.forget(entry.path)
   vim.uv.fs_unlink(entry.path)
+  if entry.fallback then
+    discard(entry.fallback)
+  end
 end
 
 local function raster_format(view)
@@ -245,6 +248,9 @@ local function store_page(view, page, size, path, bytes)
     touched = view.tick,
   }
   if previous then
+    if previous.fallback then
+      discard(previous.fallback)
+    end
     if package.loaded["iara.features.pdf.monochrome"] then
       require("iara.features.pdf.monochrome").discard(previous)
     end
@@ -280,6 +286,44 @@ local function preempt_raster(view)
   return true
 end
 
+local function recover_raster(view, page, size, reason)
+  view.recovery_slots[page] = view.slots[page]
+  if view.raster_recovery[page] == nil and size > 256 then
+    view.raster_recovery[page] = math.max(256, math.floor(size / 2))
+  else
+    view.raster_recovery[page] = false
+    vim.notify(
+      ("Iara PDF: page %d could not be rendered. %s"):format(page, reason),
+      vim.log.levels.WARN
+    )
+  end
+  enqueue(view)
+end
+
+local function finish_picture_retry(view, page, request, path, err, bytes)
+  local failure = request.picture_retry
+  if view.rasters[page] ~= failure.raster then
+    if path then
+      vim.uv.fs_unlink(path)
+    end
+  elseif path then
+    failure.raster.fallback =
+      { path = path, bytes = bytes, size = request.size }
+  elseif err then
+    failure.final = true
+  end
+  enqueue(view)
+end
+
+local function publish_page_cache(view, request, path, bytes)
+  local identity = request.identity
+  if
+    identity and identity == raster_cache.identity(view.path, request.format)
+  then
+    raster_cache.publish(identity, path, request.format, request.size, bytes)
+  end
+end
+
 local function finish_page(view, page, request, path, err, bytes)
   if not finish_raster_work(view, request) then
     if path then
@@ -293,19 +337,19 @@ local function finish_page(view, page, request, path, err, bytes)
   if not view.graphical then
     return text_page(view)
   end
+  if request.picture_retry then
+    return finish_picture_retry(view, page, request, path, err, bytes)
+  end
   local previous = view.rasters[page]
   if err and not previous and not request.optional then
-    return use_text(view, err)
+    if request.slot ~= view.slots[page] then
+      return enqueue(view)
+    end
+    return recover_raster(view, page, request.size, err)
   end
   if path then
     store_page(view, page, request.size, path, bytes)
-    local identity = request.identity
-    if
-      identity
-      and identity == raster_cache.identity(view.path, request.format)
-    then
-      raster_cache.publish(identity, path, request.format, request.size, bytes)
-    end
+    publish_page_cache(view, request, path, bytes)
   elseif err and previous then
     previous.failed_size = request.size
   elseif err then
@@ -314,27 +358,42 @@ local function finish_page(view, page, request, path, err, bytes)
   enqueue(view)
 end
 
-local function load_page(view, page, optional, size)
+local function link_cached_page(view, page, request, prefix)
+  if not request.identity or view.rasters[page] then
+    return false
+  end
+  -- A higher-resolution Poppler run must never overwrite the shared inode.
+  local path = prefix .. "-cached." .. request.format
+  local size = request.size
+  local cached, bytes =
+    raster_cache.link(request.identity, path, size, size * 0.75)
+  if not cached then
+    return false
+  end
+  store_page(view, page, cached, path, bytes)
+  return true
+end
+
+local function load_page(view, page, optional, size, picture_retry)
   size = size
     or (optional and adjacent_size(view, page) or raster_size(view, page))
   local prefix = raster_prefix(view, page, size)
   local format = raster_format(view)
-  local identity = page == 1 and raster_cache.identity(view.path, format)
-  if identity and not view.rasters[page] then
-    -- A higher-resolution Poppler run must never overwrite the shared inode.
-    local path = prefix .. "-cached." .. format
-    local cached, bytes = raster_cache.link(identity, path, size, size * 0.75)
-    if cached then
-      store_page(view, page, cached, path, bytes)
-      return enqueue(view)
-    end
-  end
+  local identity = page == 1
+    and not picture_retry
+    and view.raster_recovery[page] == nil
+    and raster_cache.identity(view.path, format)
   local request = {
     identity = identity,
     size = size,
     format = format,
     optional = optional,
+    slot = view.slots[page],
+    picture_retry = picture_retry,
   }
+  if link_cached_page(view, page, request, prefix) then
+    return enqueue(view)
+  end
   -- A retiring render can still clean up its own output after a retry starts.
   view.raster_serial = (view.raster_serial or 0) + 1
   prefix = prefix .. "-" .. view.raster_serial
@@ -351,9 +410,13 @@ local function load_page(view, page, optional, size)
   )
 end
 
+local function raster_bytes(entry)
+  return entry.bytes + (entry.fallback and entry.fallback.bytes or 0)
+end
+
 local function keep_endpoint(view, entry)
   return (entry.page == 1 or entry.page == view.info.count)
-    and entry.bytes <= CACHE_BYTES / 3
+    and raster_bytes(entry) <= CACHE_BYTES / 3
 end
 
 local function update_cache(view, wanted)
@@ -374,7 +437,7 @@ local function update_cache(view, wanted)
   end)
   local bytes = 0
   for i, entry in ipairs(entries) do
-    bytes = bytes + entry.bytes
+    bytes = bytes + raster_bytes(entry)
     if i > CACHE_PAGES or bytes > CACHE_BYTES then
       discard(entry)
       view.rasters[entry.page] = nil
@@ -523,13 +586,25 @@ local function sharpen_page(view, queue, visible_count)
     local entry = view.rasters[page]
     local size = raster_size(view, page)
     if
-      size > entry.size
+      entry
+      and view.raster_recovery[page] == nil
+      and size > entry.size
       and size ~= entry.failed_size
       and graphics.ready(entry.path, view.slots[page])
     then
       return scroll_delay(view) <= 0 and page or nil
     end
   end
+end
+
+local function retry_picture(view)
+  local retry = view.picture_retry
+  if not retry or view.rasters[retry.page] ~= retry.raster then
+    return false
+  end
+  local size = math.max(256, math.floor(retry.raster.size / 2))
+  load_page(view, retry.page, false, size, retry)
+  return true
 end
 
 local raster_work = {
@@ -540,6 +615,7 @@ local raster_work = {
   preempt = preempt_raster,
   adjacent_size = adjacent_size,
   sharpen = sharpen_page,
+  retry_picture = retry_picture,
   prefetch = prefetch,
 }
 
@@ -648,7 +724,35 @@ local function use_detail_rect(view, rect, slot, tile)
   end
 end
 
-local function page_rect(view, win, page, slot, x, tile)
+local function recover_picture(view, target, reason)
+  local win, page = target.win, target.page
+  if
+    view.closed
+    or view.rasters[page] ~= target.raster
+    or not view.document:check()
+  then
+    return
+  end
+  local pictures = view.pictures[win]
+  if pictures and pictures[page] then
+    pictures[page].image:clear()
+    pictures[page] = nil
+  end
+  local failures = view.picture_failures[win] or {}
+  view.picture_failures[win] = failures
+  target.final = target.fallback or target.raster.size <= 256
+  failures[page] = target
+  if target.final then
+    vim.notify(
+      ("Iara PDF: page %d could not be drawn. %s"):format(page, reason),
+      vim.log.levels.WARN
+    )
+  end
+  enqueue(view)
+end
+
+local function page_rect(view, target, x, tile)
+  local win, page, slot = target.win, target.page, target.slot
   local pane = view.panes[win]
   local rect = {
     x = x,
@@ -674,30 +778,51 @@ local function page_rect(view, win, page, slot, x, tile)
     on_ready = function()
       enqueue(view)
     end,
-    on_error = function(reason)
-      if not view.closed and view.graphical then
-        use_text(view, reason)
-      end
-    end,
   }
+  rect.on_error = function(reason)
+    local current = view.pictures[win] and view.pictures[win][page]
+    if current and current.rect == rect then
+      recover_picture(view, target, reason)
+    end
+  end
   if tile then
     use_detail_rect(view, rect, slot, tile)
   end
   return rect
 end
 
-local function draw_page(view, win, page, slot, pictures, tile)
-  local raster = view.rasters[page]
-  if not raster then
+local function picture_failure(view, win, page, slot, raster)
+  local failures = view.picture_failures[win]
+  local failed = failures and failures[page]
+  if not failed then
     return
   end
-  local path = tile and tile.path or raster.path
+  if
+    failed.slot ~= slot
+    or failed.offset ~= slot.offset
+    or failed.raster ~= raster
+  then
+    failures[page] = nil
+    return
+  end
+  return failed
+end
+
+local function display_path(view, win, raster, tile)
+  if tile then
+    return tile.path
+  end
   if view.monochrome[win] and not view.virtual then
     local mono = require("iara.features.pdf.monochrome").path(raster, function()
       enqueue(view)
     end)
-    path = mono or path
+    return mono or raster.path
   end
+  return raster.path
+end
+
+local function place_page(view, pictures, target, path, tile)
+  local win, page, slot = target.win, target.page, target.slot
   local x = math.floor((api.nvim_win_get_width(win) - slot.visible_width) / 2)
   local current = pictures[page]
   if
@@ -711,9 +836,16 @@ local function draw_page(view, win, page, slot, pictures, tile)
   end
   if current then
     current.image:clear()
+    pictures[page] = nil
   end
-  local rect = page_rect(view, win, page, slot, x, tile)
-  local picture = graphics.picture(path, win, view.buf, rect)
+  local rect = page_rect(view, target, x, tile)
+  local ok, picture = pcall(graphics.picture, path, win, view.buf, rect)
+  if not ok then
+    if tile then
+      return rect.on_error(picture)
+    end
+    return recover_picture(view, target, picture)
+  end
   pictures[page] = {
     x = x,
     image = picture,
@@ -724,9 +856,49 @@ local function draw_page(view, win, page, slot, pictures, tile)
   }
 end
 
+local function draw_page(view, win, page, slot, pictures, tile)
+  local raster = view.rasters[page]
+  if not raster then
+    return
+  end
+  local failed = picture_failure(view, win, page, slot, raster)
+  if failed and failed.final then
+    return
+  end
+  if failed and not raster.fallback then
+    view.picture_retry = view.picture_retry or failed
+    return
+  end
+  local fallback = failed and raster.fallback
+  tile = not fallback and tile or nil
+  local path = display_path(view, win, fallback or raster, tile)
+  place_page(view, pictures, {
+    win = win,
+    page = page,
+    slot = slot,
+    raster = raster,
+    offset = slot.offset,
+    fallback = fallback ~= nil,
+  }, path, tile)
+end
+
+local function page_failed(view, win, page)
+  if view.raster_recovery[page] == false then
+    return true
+  end
+  local pane = window_layout(view, win)
+  local slot = pane and pane.pages and pane.pages[page]
+  local failed = slot
+    and picture_failure(view, win, page, slot, view.rasters[page])
+  return failed and failed.final or false
+end
+
 local function set_page_counter(view, win, first)
   local mode = view.selections[win] and " SELECT " or ""
   local counter = ("%s %d/%d "):format(mode, first, view.info.count)
+  if page_failed(view, win, first) then
+    counter = counter .. "· Render failed "
+  end
   if vim.w[win].iara_pdf_page ~= counter then
     vim.w[win].iara_pdf_page = counter
     api.nvim__redraw({ win = win, statusline = true, flush = false })
@@ -840,7 +1012,11 @@ local function viewport_ready(view, pane, first, last, top)
   for page = first, last do
     local slot = pane.pages[page]
     local end_row = slot.row + slot.height - (view.virtual and 0 or 1)
-    if top <= end_row and not view.rasters[page] then
+    if
+      top <= end_row
+      and not view.rasters[page]
+      and view.raster_recovery[page] ~= false
+    then
       return false
     end
   end
@@ -931,6 +1107,11 @@ end
 local function window_pages(view, win, pane, add)
   local top = topline(view, win)
   local first, last = visible_slots(view, win, pane, top, add)
+  for page in pairs(view.picture_failures[win] or {}) do
+    if page < first or page > last then
+      view.picture_failures[win][page] = nil
+    end
+  end
   detail.prune(view.detail, pane, first, last)
   local selection = view.selections[win]
   if selection then
@@ -947,8 +1128,8 @@ local function window_pages(view, win, pane, add)
   if view.virtual and win == api.nvim_get_current_win() then
     view.anchor = { pages = pane.pages, top = top }
   end
-  set_page_counter(view, win, first)
   draw_pages(view, win, pane, first, last, top)
+  set_page_counter(view, win, first)
   if view.virtual then
     prepare_zoom(view, win, pane, first)
   end
@@ -1037,6 +1218,7 @@ end
 local function page_requests(view, windows)
   local queue, wanted, visible_pages = {}, {}, {}
   view.slots = {}
+  view.picture_retry = nil
   local function add(page, slot, visible)
     local old = view.slots[page]
     if
@@ -1055,10 +1237,11 @@ local function page_requests(view, windows)
       return true
     end
   end
-  local ok, visible, neighbor = pcall(draw_visible, view, windows, queue, add)
-  if not ok then
-    use_text(view, visible)
-    return
+  local visible, neighbor = draw_visible(view, windows, queue, add)
+  for page, slot in pairs(view.recovery_slots) do
+    if not visible_pages[page] or view.slots[page] ~= slot then
+      view.recovery_slots[page], view.raster_recovery[page] = nil, nil
+    end
   end
   return queue, wanted, visible, neighbor
 end
@@ -1067,6 +1250,7 @@ local function clear_window_pictures(view, win, pictures)
   graphics.clear_selection(win)
   graphics.clear(pictures)
   view.pictures[win] = nil
+  view.picture_failures[win] = nil
   local pane = view.panes[win]
   if not pane then
     return
@@ -1144,9 +1328,6 @@ refresh = function(view)
     end
   end
   local queue, wanted, visible, neighbor = page_requests(view, windows)
-  if not queue then
-    return
-  end
   view.tick = view.tick + 1
   raster_queue.dispatch(view, queue, wanted, visible, neighbor, raster_work)
   if not view.virtual and (view.search or next(view.selections)) then
@@ -1940,6 +2121,9 @@ local function page_step_pending(view, win, page, direction)
   if topline(view, win) ~= step.row then
     return false
   end
+  if page_failed(view, win, page) then
+    return false
+  end
   local picture = view.pictures[win] and view.pictures[win][page]
   return view.presented[win] ~= step.row
     or not picture
@@ -2403,6 +2587,10 @@ local function new_view(bufnr, reading)
     monochrome = {},
     pictures = {},
     rasters = {},
+    -- A smaller retry size, or false when the page must be skipped.
+    raster_recovery = {},
+    recovery_slots = {},
+    picture_failures = {},
     prefetch_failed = {},
     scroll_keys = {},
     tick = 0,

@@ -375,15 +375,22 @@ local function current_notice(state, snapshot)
   return handed and { text = handed, level = "notice" } or nil
 end
 
----What the picker shows for `rows`: a snapshot with the same key needs
----no new find and render.
-local function display_key(rows_list, snapshot)
-  local parts = { tostring(snapshot.generation) }
-  for index, row in ipairs(rows_list) do
-    local data = row.iara
-    parts[index + 1] = data.notice and data.notice.text or data.text or row.text
-  end
-  return table.concat(parts, "\0")
+---Result versions and the lane state that controls empty and footer rows.
+local function display_key(snapshot, notice)
+  local files, content = snapshot.files, snapshot.content
+  local empty = files.lane.count + content.lane.count == 0
+  return {
+    generation = snapshot.generation,
+    files = files.revision,
+    content = content.lane.count,
+    files_state = empty and files.lane.state or nil,
+    content_state = empty and content.lane.state or nil,
+    more = snapshot.request.query == ""
+        and files.lane.state == "truncated"
+        and files.lane.total - files.lane.count
+      or nil,
+    notice = notice,
+  }
 end
 
 ---Show `rows`, the cursor on `cursor_id` or the first selectable row.
@@ -409,9 +416,9 @@ local function refresh(state, snapshot)
   if state.dir then
     return
   end
-  local next_rows = view.rows(snapshot, current_notice(state, snapshot))
-  local key = display_key(next_rows, snapshot)
-  if key == state.display_key then
+  local notice = current_notice(state, snapshot)
+  local key = display_key(snapshot, notice)
+  if vim.deep_equal(key, state.display_key) then
     return
   end
   state.display_key = key
@@ -420,7 +427,7 @@ local function refresh(state, snapshot)
   if view.is_selectable(current) and current.text ~= state.placed_id then
     state.cursor_id = current.text
   end
-  state.rows = next_rows
+  state.rows = view.rows(snapshot, notice)
   state.picker:find({
     on_done = function()
       if not state.closed then
@@ -1062,7 +1069,7 @@ function M.open(session)
   follow_focus(state)
   session:on_change(function(next_snapshot)
     refresh(state, next_snapshot)
-  end)
+  end, snapshot)
   refresh(state, snapshot)
   return state.picker
 end

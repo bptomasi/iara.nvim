@@ -450,7 +450,12 @@ T["pipes"]["inherited pipes are force-closed 500 ms after exit"] = function()
 end
 
 T["pipes"]["cancellation reaches descendants in the process group"] = function()
-  local path = script("sleep 5 & echo ready; wait")
+  local path = script([=[
+sleep 5 & child=$!
+trap 'wait "$child"; exit 0' TERM
+echo ready
+wait "$child"
+]=])
   local handle, done = start_ready(path)
   handle:cancel()
   local result = wait_done(done)
@@ -458,6 +463,47 @@ T["pipes"]["cancellation reaches descendants in the process group"] = function()
   eq(result.pipes_forced, false)
   eq(result.eof.stdout, true)
   eq(result.elapsed_ms < 200, true)
+end
+
+T["pipes"]["cancellation escalates after reaping the group leader"] = function()
+  local member = script("trap '' TERM; echo ready; exec sleep 5")
+  local leader = script(vim.fn.shellescape(member) .. " & echo $!; wait")
+  local handle, done, lines = start_ready(leader)
+  for _, line in ipairs(lines) do
+    orphans[#orphans + 1] = tonumber(line)
+  end
+  handle:cancel()
+  local result = wait_done(done)
+  eq(result.status, "cancelled")
+  eq(result.signal, 15)
+  eq(result.pipes_forced, false)
+  eq(result.escalation.kill >= 199, true)
+end
+
+T["pipes"]["cancelling during a natural drain reaches the group"] = function()
+  local exited, child
+  local leader = script("sleep 5 & echo $!")
+  local handle, done = start({ leader }, {
+    on_exit = function()
+      exited = true
+    end,
+    stdout = {
+      mode = "lines",
+      on_data = function(lines)
+        child = tonumber(lines[1])
+        orphans[#orphans + 1] = child
+      end,
+    },
+  })
+  assert(wait_until(function()
+    return exited and child
+  end))
+  eq(handle:is_active(), true)
+  handle:cancel()
+  local result = wait_done(done)
+  eq(result.pipes_forced, false)
+  eq(result.eof.stdout, true)
+  eq(result.escalation.term ~= nil, true)
 end
 
 T["pipes"]["pipes held by an escaped descendant close at 500 ms"] = function()

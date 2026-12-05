@@ -82,6 +82,16 @@ T["a second picker reuses an unchanged root and can refresh it"] = function()
   eq(walks, 2)
 end
 
+T["a cached subtree validates parent ignore rules"] = function()
+  local request = { scope = { kind = "directory", path = root .. "/nested" } }
+  eq(reopen(request), { "nested/two.txt" })
+  eq(reopen(request), { "nested/two.txt" })
+  eq(walks, 1)
+  helpers.write_file(root .. "/.ignore", "nested/\n")
+  eq(reopen(request), {})
+  eq(walks, 2)
+end
+
 T["file creation, rename, and removal invalidate reuse"] = function()
   reopen()
   helpers.write_file(root .. "/empty/new.txt", "needle")

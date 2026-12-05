@@ -32,7 +32,13 @@ local function setup()
     dir .. "/pdfinfo",
     [[
 test "$3" = "$IARA_TEST_PDF"
-printf 'Title: Fixture\nPages: %s\n' "${IARA_TEST_PDF_PAGES:-3}"
+count=${IARA_TEST_PDF_PAGES:-3}
+printf 'Title: Fixture\nPages: %s\n' "$count"
+if [ "${IARA_TEST_PDF_LANDSCAPE:-}" = yes ]; then
+  for page in $(seq "$count"); do
+    printf 'Page %s size: 960 x 540 pts\n' "$page"
+  done
+fi
 ]]
   )
   executable(dir .. "/pdftotext", PDF_TEXT)
@@ -245,6 +251,7 @@ local function mock_graphics()
       _G.preview_tops[key] = rect.topline
       _G.paint_controls[key] = {
         bar = rect.scrollbar, ready = rect.on_ready,
+        fault = rect.on_error,
         marks = rect.selection, monochrome = rect.monochrome,
         win = win, slot = rect.selection_slot,
       }
@@ -364,6 +371,117 @@ graphical["text fallback drops graphical scroll keys"] = function()
   wait_page(1)
   child.type_keys("2J")
   wait_page(3)
+end
+
+local function fail_raster(page, failures)
+  child.lua(
+    [[
+    local target, failures = ...
+    local source = require("iara.features.pdf.source")
+    local raster = source.raster
+    _G.attempts = {}
+    vim.env.IARA_TEST_PDF_PAGES = "30"
+    vim.env.IARA_TEST_PDF_LANDSCAPE = "yes"
+    require("iara.features.pdf.graphics").virtual_scroll =
+      function() return true end
+    source.raster = function(path, page, prefix, size, done, format)
+      if page == target then
+        table.insert(_G.attempts, size)
+        if #_G.attempts <= failures then
+          vim.schedule(function() done(nil, "fixture render error") end)
+          return { cancel = function() end }
+        end
+      end
+      return raster(path, page, prefix, size, done, format)
+    end
+  ]],
+    { page, failures }
+  )
+end
+
+graphical["a failed slide retries at a smaller size"] = function()
+  fail_raster(17, 1)
+  open()
+  wait_drawings(function(items)
+    return #items > 0
+  end)
+  child.type_keys("17G")
+  wait_drawings(function(items)
+    return #items > 0 and items[1].path:find("page%-17%-")
+  end)
+  local attempts = child.lua_get("_G.attempts")
+  eq(attempts[2], attempts[1] / 2)
+  eq(child.lua_get("vim.w.iara_pdf_page"), " 17/30 ")
+end
+
+graphical["a failed slide can be retried when revisited"] = function()
+  fail_raster(17, 2)
+  open()
+  wait_drawings(function(items)
+    return #items > 0
+  end)
+  child.type_keys("16J")
+  wait_drawings(function()
+    return child.lua_get("vim.w.iara_pdf_page") == " 17/30 · Render failed "
+  end)
+  child.type_keys("J")
+  wait_drawings(function(items)
+    return #items > 0 and child.lua_get("vim.w.iara_pdf_page") == " 18/30 "
+  end)
+  child.type_keys("K")
+  wait_drawings(function(items)
+    return #items > 0 and items[1].path:find("page%-17%-")
+  end)
+  eq(child.lua_get("vim.w.iara_pdf_page"), " 17/30 ")
+end
+
+graphical["encoder recovery ignores stale callbacks"] = function()
+  open()
+  wait_drawings(function(items)
+    return #items == 1
+  end)
+  local original = drawings()[1].path
+  child.lua([[
+    _G.failed_picture = next(_G.paint_controls)
+    _G.report_fault = _G.paint_controls[_G.failed_picture].fault
+    _G.report_fault("fixture encoder error")
+  ]])
+  wait_drawings(function(items)
+    return #items == 1 and items[1].path ~= original
+  end)
+  local replacement = drawings()[1].path
+  child.lua([[_G.report_fault("stale encoder error")]])
+  eq(drawings()[1].path, replacement)
+  eq(child.lua_get("vim.w.iara_pdf_page"), " 1/3 ")
+end
+
+graphical["encoder recovery preserves the other split"] = function()
+  open()
+  local original = child.api.nvim_get_current_win()
+  child.cmd("vsplit")
+  local split = child.api.nvim_get_current_win()
+  wait_drawings(function(items)
+    return #items == 2
+  end)
+  local base = drawings()[1].path
+  child.lua(
+    [[
+      for _, control in pairs(_G.paint_controls) do
+        if control.win == ... then
+          control.fault("fixture encoder error")
+          break
+        end
+      end
+    ]],
+    { split }
+  )
+  wait_drawings(function(items)
+    local paths = {}
+    for _, item in ipairs(items) do
+      paths[item.win] = item.path
+    end
+    return paths[original] == base and paths[split] and paths[split] ~= base
+  end)
 end
 
 graphical["a popup beside a PDF leaves its frame alone"] = function()
@@ -1031,7 +1149,7 @@ end
 
 T["visible pages batch together and fall back on failure"] = function()
   local queue = require("iara.features.pdf.raster_queue")
-  local view = { rasters = {}, prefetch_failed = {} }
+  local view = { rasters = {}, prefetch_failed = {}, raster_recovery = {} }
   local call
   local work = {
     trim = function() end,
@@ -2030,6 +2148,30 @@ T["Sixel encodes grayscale and reuses color detection"] = function()
   eq(child.lua_get("_G.second_crop.colors == _G.color.colors"), true)
 end
 
+T["a failed Sixel warmup can still render visible bands"] = function()
+  local result = child.lua([[
+    local cache = require("iara.features.pdf.sixel_cache")
+    local encoder = require("iara.features.pdf.sixel_encode")
+    local calls = {}
+    encoder.start = function(entry, task, done)
+      table.insert(calls, task.priority)
+      if task.priority > 0 then
+        return done({ width = entry.width, height = entry.height,
+          palette = "#0;2;100;100;100", opaque = true, bands = { "#0!2~" } })
+      end
+      done()
+    end
+    local shape = { width = 2, height = 6, page_width = 2 }
+    local entry = cache.warm("slide.ppm", shape, 1)
+    assert(vim.wait(1000, function() return #calls == 1 end))
+    cache.prepare("slide.ppm", shape)
+    cache.want(entry, {}, 1, 1, true)
+    assert(vim.wait(1000, function() return entry.raster ~= nil end))
+    return { calls, entry.raster.bands }
+  ]])
+  eq(result, { { 0, 2 }, { "#0!2~" } })
+end
+
 local SCROLL_COMPOSITOR = [[
     local cell_height, highlight, split, opaque = ...
     local api = vim.api
@@ -2444,6 +2586,18 @@ T["Sixel preserves ink at the edge of a skipped paper block"] = function()
   local render = require("iara.features.pdf.sixel_ppm")
   eq((render(path, 192, 6, 192)), "#63!192~$#0!48?~")
   eq((render(path, 384, 6, 384)), "#63!384~$#16!96?~~$#47!95?~??~")
+end
+
+T["Sixel splits encoding when a viewport exceeds its budget"] = function()
+  local path = file .. ".ppm"
+  local ppm = assert(io.open(path, "wb"))
+  ppm:write("P6\n2 1\n255\n", ("\255\255\255"):rep(2))
+  ppm:close()
+  local encode = require("iara.features.pdf.sixel_ppm")
+  local bands = vim.split(encode(path, 4096, 3600, 4096), "-", { plain = true })
+  eq(#bands, 512)
+  local tail = encode(path, 4096, 3600, 4096, #bands + 1, 600)
+  eq(#vim.split(tail, "-", { plain = true }), 88)
 end
 
 T["partial color bands keep the palette and rightmost pixel"] = function()

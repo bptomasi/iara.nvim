@@ -262,6 +262,9 @@ local function complete(task, result, full)
     entry.task = nil
     if result then
       store(entry, task, result, full)
+    elseif task.priority == 0 then
+      -- Failure outside the viewport must not poison its visible bands.
+      entry.no_margin, entry.hint = true, nil
     else
       entry.failed = true
     end
