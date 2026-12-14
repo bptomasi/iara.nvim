@@ -17,7 +17,6 @@
 --- session reservation.
 local config = require("iara.config")
 local eligibility = require("iara.core.eligibility")
-local proc = require("iara.core.proc")
 local root = require("iara.core.root")
 
 local M = {}
@@ -392,6 +391,7 @@ local function spawn(request)
     "-",
   }
   local limits = M.LIMITS
+  local proc = require("iara.core.proc")
   return proc.spawn(argv, {
     cwd = request.cwd,
     stdin = table.concat(request.lines, "\n") .. "\n",

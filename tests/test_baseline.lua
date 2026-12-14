@@ -72,6 +72,24 @@ local T = MiniTest.new_set({
   },
 })
 
+T["plain text leaves LSP unloaded until a supported filetype"] = function()
+  local dir = helpers.temp_dir()
+  helpers.write_file(dir .. "/notes.txt", "hello\n")
+  helpers.write_file(dir .. "/main.lua", LUA_SOURCE)
+  start_with_fake_server(dir)
+  edit(dir .. "/notes.txt")
+  eq(
+    editor:lua([[
+    vim.o.columns = 120
+    require("iara.core.statusline").render()
+    return vim.g.lspconfig ~= nil
+  ]]),
+    false
+  )
+  local buf = edit(dir .. "/main.lua")
+  eq(wait_for(ATTACHED, buf), true)
+end
+
 T["Oil keeps the parent entry visible with hidden files off"] = function()
   local dir = helpers.temp_dir()
   local subdir = dir .. "/nested"

@@ -17,9 +17,6 @@
 --- picker whose rows keep their targets. The shared picker helpers
 --- (`iara.features.picker.open` and `.preview`) jump to and preview the
 --- recorded locations; a display path is never parsed back.
-local json = require("iara.features.structured.json")
-local path = require("iara.features.structured.path")
-
 ---Shared picker helper `name`, loaded on first key search or jump: the
 ---breadcrumb alone does not need them at startup (FU-V12-PERF).
 local function picker_module(name)
@@ -98,8 +95,20 @@ end
 
 ---Forget the shown breadcrumb and every pending request.
 function M.clear_breadcrumb()
+  if
+    state.requested == nil
+    and state.latest == nil
+    and state.pending == nil
+    and state.shown == nil
+  then
+    return
+  end
   state.generation = state.generation + 1
   state.requested, state.latest = nil, nil
+  if state.pending then
+    state.pending:cancel()
+    state.pending = nil
+  end
   hide()
 end
 
@@ -112,11 +121,11 @@ end
 ---@return IaraBreadcrumbIntent|nil
 local function current_intent()
   local win = api.nvim_get_current_win()
-  if api.nvim_win_get_config(win).relative ~= "" then
-    return nil
-  end
   local buf = api.nvim_win_get_buf(win)
   if vim.bo[buf].filetype ~= "json" or state.paused[buf] then
+    return nil
+  end
+  if api.nvim_win_get_config(win).relative ~= "" then
     return nil
   end
   local cursor = api.nvim_win_get_cursor(win)
@@ -167,6 +176,7 @@ local function on_target(generation, intent, target, err)
   if generation ~= state.generation or not state.enabled then
     return
   end
+  state.pending = nil
   if not still_focused(intent) then
     return
   end
@@ -174,6 +184,7 @@ local function on_target(generation, intent, target, err)
     return on_breadcrumb_error(intent, err)
   end
   state.latest = { intent = intent, target = target }
+  local path = require("iara.features.structured.path")
   local text = M.PREFIX .. path.breadcrumb(target)
   local shown = state.shown
   if shown and shown.win == intent.win and shown.row == intent.row then
@@ -195,8 +206,7 @@ request_breadcrumb = function()
   end
   local intent = current_intent()
   if not intent then
-    state.requested, state.latest = nil, nil
-    return hide()
+    return M.clear_breadcrumb()
   end
   local key = intent_key(intent)
   if key == state.requested then
@@ -205,6 +215,8 @@ request_breadcrumb = function()
   state.requested = key
   state.generation = state.generation + 1
   local generation = state.generation
+  -- A new cursor target can reuse the parse already running in this buffer.
+  local json = require("iara.features.structured.json")
   state.pending = json.target_at(
     intent.buf,
     intent.row,
@@ -220,6 +232,10 @@ end
 function M.schedule_breadcrumb()
   if not state.enabled then
     return
+  end
+  local buf = api.nvim_get_current_buf()
+  if vim.bo[buf].filetype ~= "json" or state.paused[buf] then
+    return M.clear_breadcrumb()
   end
   state.timer = state.timer or vim.uv.new_timer()
   if state.timer:is_active() then
@@ -269,10 +285,6 @@ function M.set_breadcrumb(enabled)
   if state.timer then
     state.timer:stop()
   end
-  if state.pending then
-    state.pending:cancel()
-    state.pending = nil
-  end
   M.clear_breadcrumb()
 end
 
@@ -298,12 +310,6 @@ local function draw_line(_, _, buf, row)
     hl_mode = "combine",
     ephemeral = true,
   })
-end
-
-local function on_cursor_event()
-  if vim.bo.filetype == "json" or state.shown then
-    M.schedule_breadcrumb()
-  end
 end
 
 local function on_buffer_gone(args)
@@ -344,7 +350,7 @@ local function create_breadcrumb_autocmds(group)
   end
   local cursor_events =
     { "CursorMoved", "CursorMovedI", "TextChanged", "TextChangedI" }
-  on(cursor_events, on_cursor_event)
+  on(cursor_events, M.schedule_breadcrumb)
   on({ "BufEnter", "WinEnter", "FileType" }, M.schedule_breadcrumb)
   -- Focus changes clear at once; the next window asks for its own path.
   on({ "WinLeave", "BufLeave" }, M.clear_breadcrumb)
@@ -423,6 +429,7 @@ function M.location_label(target)
 end
 
 local function row_item(target)
+  local path = require("iara.features.structured.path")
   return { text = path.breadcrumb(target), iara = target }
 end
 

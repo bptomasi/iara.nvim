@@ -279,11 +279,12 @@ function M.refresh(bufnr)
   invalidate(bufnr, "refresh")
 end
 
+---@param bufnr integer? 0 or nil for the current buffer.
 ---@return string text For the statusline, for example "iara (git)".
-function M.statusline()
+function M.statusline(bufnr)
   -- Redraws happen while typing; reuse the cache without touching disk.
-  local cached = fresh_cached(vim.api.nvim_get_current_buf())
-  return (cached or M.resolve(0)).label
+  bufnr = buffer_handle(bufnr)
+  return (fresh_cached(bufnr) or M.resolve(bufnr)).label
 end
 
 local function show_root()

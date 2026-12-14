@@ -276,6 +276,19 @@ T["an explicit write! resolves the conflict keeping the buffer"] = function()
   eq(read_file(path), "my edit\n")
 end
 
+T["conflicts keep dollar signs in snapshot and write paths"] = function()
+  child.lua('vim.env.IARA_CASE_NAME = "different"')
+  local path = new_file("original\n", "$IARA_CASE_NAME.txt")
+  local bufnr = open(path, "my edit")
+  helpers.write_file(path, "disk edit\n")
+  check_until("IaraConflictDetected", bufnr)
+  eq(conflict(bufnr).path, path)
+  eq(conflict(bufnr).snapshot, "available")
+  child.cmd("write!")
+  eq(conflict(bufnr), vim.NIL)
+  eq(read_file(path), "my edit\n")
+end
+
 T["deleted file keeps a modified buffer and has no snapshot"] = function()
   local path = new_file("original\n")
   local bufnr = open(path, "my edit")

@@ -28,13 +28,16 @@ local function literal(text)
 end
 
 local function listed_buffers(limit)
-  local current = vim.api.nvim_get_current_buf()
+  local api = vim.api
+  local current = api.nvim_get_current_buf()
   local list = {}
-  for _, bufnr in ipairs(vim.api.nvim_list_bufs()) do
-    local options = vim.bo[bufnr]
-    local ordinary = options.buflisted and options.buftype == ""
+  local scope = {}
+  for _, bufnr in ipairs(api.nvim_list_bufs()) do
+    scope.buf = bufnr
+    local ordinary = api.nvim_get_option_value("buflisted", scope)
+      and api.nvim_get_option_value("buftype", scope) == ""
     if
-      ordinary and (bufnr == current or vim.api.nvim_buf_get_name(bufnr) ~= "")
+      ordinary and (bufnr == current or api.nvim_buf_get_name(bufnr) ~= "")
     then
       table.insert(list, bufnr)
       if limit and #list == limit then
@@ -87,69 +90,94 @@ local function label(bufnr, active)
   return out, width
 end
 
----Labels that fit in `columns`, widening around the current one.
----@param items { text: string, width: integer }[]
----@param current integer Index of the current label.
----@param columns integer
----@return string
-function M.fit(items, current, columns)
+-- Format only the labels on screen and their immediate neighbors.
+local function fit(current, columns, format_item)
+  local cache = {}
+  local function item_at(index)
+    if cache[index] == nil then
+      cache[index] = format_item(index) or false
+    end
+    return cache[index]
+  end
+  local active = item_at(current)
+  if not active then
+    return ""
+  end
   local first, last = current, current
-  local used = items[current] and items[current].width or 0
+  local used = active.width
   local grew = true
   while grew do
     grew = false
-    local after = items[last + 1]
+    local after = item_at(last + 1)
     if after and used + after.width <= columns then
       last, used, grew = last + 1, used + after.width, true
     end
-    local before = items[first - 1]
+    local before = item_at(first - 1)
     if before and used + before.width <= columns then
       first, used, grew = first - 1, used + before.width, true
     end
   end
   local parts = {}
   for index = first, last do
-    table.insert(parts, items[index].text)
+    parts[#parts + 1] = cache[index].text
   end
   return table.concat(parts)
 end
 
+---Labels that fit in `columns`, widening around the current one.
+---@param items { text: string, width: integer }[]
+---@param current integer Index of the current label.
+---@param columns integer
+---@return string
+function M.fit(items, current, columns)
+  return fit(current, columns, function(index)
+    return items[index]
+  end)
+end
+
+local function current_index(handles, current)
+  for index, handle in ipairs(handles) do
+    if handle == current then
+      return index
+    end
+  end
+  return 1
+end
+
 local function buffer_bar()
   local current = vim.api.nvim_get_current_buf()
-  local items, index = {}, 1
-  for position, bufnr in ipairs(M.buffers()) do
+  local buffers = M.buffers()
+  local index = current_index(buffers, current)
+  return fit(index, vim.o.columns, function(position)
+    local bufnr = buffers[position]
+    if not bufnr then
+      return
+    end
     local text, width = label(bufnr, bufnr == current)
     -- A click selects the buffer (%N@...@ calls the handler).
     text = ("%%%d@v:lua.require'iara.core.tabline'.click@"):format(bufnr)
       .. text
       .. "%X"
-    table.insert(items, { text = text, width = width })
-    if bufnr == current then
-      index = position
-    end
-  end
-  return M.fit(items, index, vim.o.columns)
+    return { text = text, width = width }
+  end)
 end
 
-local function tab_bar()
+local function tab_bar(tabs)
   local current = vim.api.nvim_get_current_tabpage()
-  local items, index = {}, 1
-  for number, tabpage in ipairs(vim.api.nvim_list_tabpages()) do
+  local index = current_index(tabs, current)
+  return fit(index, vim.o.columns, function(number)
+    local tabpage = tabs[number]
+    if not tabpage then
+      return
+    end
     local win = vim.api.nvim_tabpage_get_win(tabpage)
     local bufnr = vim.api.nvim_win_get_buf(win)
     local ok, text, width = pcall(label, bufnr, tabpage == current)
     if not ok then
       text, width = "%#IaraTabInactive# ? ", 3
     end
-    table.insert(
-      items,
-      { text = ("%%%dT"):format(number) .. text, width = width }
-    )
-    if tabpage == current then
-      index = number
-    end
-  end
-  return M.fit(items, index, vim.o.columns)
+    return { text = ("%%%dT"):format(number) .. text, width = width }
+  end)
 end
 
 ---Tab line text: the buffer bar with one tab page, else one label per
@@ -157,8 +185,9 @@ end
 ---@return string
 function M.render()
   local ok, text = pcall(function()
-    if #vim.api.nvim_list_tabpages() > 1 then
-      return tab_bar()
+    local tabs = vim.api.nvim_list_tabpages()
+    if #tabs > 1 then
+      return tab_bar(tabs)
     end
     return buffer_bar()
   end)

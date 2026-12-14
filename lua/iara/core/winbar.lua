@@ -61,15 +61,9 @@ function M.normal_windows()
   return vim.tbl_filter(M.is_normal, vim.api.nvim_tabpage_list_wins(0))
 end
 
-local function owned(win)
-  local text = vim.wo[win].winbar
-  return text == "" or vim.startswith(text, M.PREFIX)
-end
-
 ---Directory part and file name of a buffer, relative to the working
 ---directory; "[No Name]" for an unnamed buffer.
-local function path_parts(bufnr)
-  local name = vim.api.nvim_buf_get_name(bufnr)
+local function path_parts(name)
   if name == "" then
     return "", "[No Name]"
   end
@@ -84,8 +78,9 @@ end
 ---@return string
 function M.text(win, current)
   local bufnr = vim.api.nvim_win_get_buf(win)
-  local dir, name = path_parts(bufnr)
-  local glyph = icons.file(vim.api.nvim_buf_get_name(bufnr))
+  local path = vim.api.nvim_buf_get_name(bufnr)
+  local dir, name = path_parts(path)
+  local glyph = icons.file(path)
   local dot = vim.bo[bufnr].modified and " " .. icons.MODIFIED or ""
   if not current then
     return M.PREFIX
@@ -108,26 +103,35 @@ function M.text(win, current)
 end
 
 ---Height of `win` counting its winbar row.
-local function rows(win)
-  local winbar = vim.wo[win].winbar ~= "" and 1 or 0
-  return vim.api.nvim_win_get_height(win) + winbar
-end
-
-local function set_winbar(win, text)
-  if vim.wo[win].winbar ~= text then
-    vim.wo[win].winbar = text
-  end
+local function rows(win, winbar)
+  local header_rows = winbar ~= "" and 1 or 0
+  return vim.api.nvim_win_get_height(win) + header_rows
 end
 
 ---Set or clear the winbar of every window of the current tab page.
 function M.update()
   pending = false
-  local split = #M.normal_windows() >= 2
+  local windows = vim.api.nvim_tabpage_list_wins(0)
+  local normal = {}
+  local count = 0
+  for _, win in ipairs(windows) do
+    if M.is_normal(win) then
+      normal[win] = true
+      count = count + 1
+    end
+  end
   local current = vim.api.nvim_get_current_win()
-  for _, win in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
-    if owned(win) then
-      local wanted = split and M.is_normal(win) and rows(win) >= M.MIN_ROWS
-      set_winbar(win, wanted and M.text(win, win == current) or "")
+  for _, win in ipairs(windows) do
+    local options = vim.wo[win]
+    local winbar = options.winbar
+    if winbar == "" or vim.startswith(winbar, M.PREFIX) then
+      local wanted = count >= 2
+        and normal[win]
+        and rows(win, winbar) >= M.MIN_ROWS
+      local text = wanted and M.text(win, win == current) or ""
+      if winbar ~= text then
+        options.winbar = text
+      end
     end
   end
 end

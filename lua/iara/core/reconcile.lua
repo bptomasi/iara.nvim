@@ -54,6 +54,7 @@ local state = {
   generation = 0,
   reloading = {},
   queue = {},
+  queue_head = 1,
   queued = {},
   draining = false,
   ---@type table<integer, true> Buffers kept unreloaded in this check.
@@ -90,7 +91,10 @@ local function public_view(record)
 end
 
 local function buffer_path(bufnr)
-  return vim.fs.normalize(vim.api.nvim_buf_get_name(bufnr))
+  return vim.fs.normalize(
+    vim.api.nvim_buf_get_name(bufnr),
+    { expand_env = false }
+  )
 end
 
 ---A loaded buffer backed by a file on disk.
@@ -504,20 +508,21 @@ end
 -- Checks -----------------------------------------------------------------
 
 local function drain()
-  local checked = 0
-  while #state.queue > 0 and checked < CHECK_BATCH do
-    local bufnr = table.remove(state.queue, 1)
+  local last = math.min(#state.queue, state.queue_head + CHECK_BATCH - 1)
+  for index = state.queue_head, last do
+    local bufnr = state.queue[index]
     state.queued[bufnr] = nil
     if vim.api.nvim_buf_is_valid(bufnr) and is_file_buffer(bufnr) then
       -- Per-buffer checktime runs immediately; the global form may be
       -- postponed when not typed.
       vim.cmd("checktime " .. bufnr)
-      checked = checked + 1
     end
   end
-  if #state.queue > 0 then
+  state.queue_head = last + 1
+  if state.queue_head <= #state.queue then
     return vim.schedule(drain)
   end
+  state.queue, state.queue_head = {}, 1
   state.draining = false
 end
 
@@ -1059,12 +1064,15 @@ end
 ---Writing the text to another file (`:w other`) resolves nothing.
 local function on_user_resolution(choice)
   return function(args)
-    if state.reloading[args.buf] then
+    local record = state.conflicts[args.buf]
+    if not record or state.reloading[args.buf] then
       return
     end
-    local record = state.conflicts[args.buf]
-    local target = vim.fs.normalize(vim.fn.fnamemodify(args.file, ":p"))
-    if record and target == record.path then
+    local target = vim.fs.normalize(
+      vim.fn.fnamemodify(args.file, ":p"),
+      { expand_env = false }
+    )
+    if target == record.path then
       close_view(args.buf)
       clear_conflict(args.buf, choice)
     end

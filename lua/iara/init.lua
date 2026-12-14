@@ -90,12 +90,6 @@ local function report(message)
   vim.notify("Iara: " .. message, vim.log.levels.ERROR)
 end
 
--- vim.loader's index of 'runtimepath' answers without searching every
--- entry twice per step, as nvim_get_runtime_file did (FU-V12-PERF).
-local function module_installed(module)
-  return #vim.loader.find(module) > 0
-end
-
 local function call_module(module, composed)
   local loaded = require(module)
   if type(loaded) ~= "table" or type(loaded.setup) ~= "function" then
@@ -117,9 +111,6 @@ local function step_action(step, mode, composed)
     local hook = composed.hooks[step.hook]
     return hook, hook == nil and "unconfigured" or nil
   end
-  if not module_installed(step.module) then
-    return nil, "missing"
-  end
   return function(composed_config)
     call_module(step.module, composed_config)
   end
@@ -137,6 +128,15 @@ local function run_step(step, mode, composed)
   end
   local ok, problem = xpcall(action, debug.traceback, composed)
   if not ok then
+    -- Check the runtime index only when require reports the step itself
+    -- missing. A missing dependency or failed setup is still an error.
+    local missing = step.module
+      and problem:find("module '" .. step.module .. "' not found:", 1, true)
+      and #vim.loader.find(step.module) == 0
+    if missing then
+      result.state = "missing"
+      return result
+    end
     result.state, result.error = "failed", problem
     report(name .. " failed:\n" .. problem)
   end

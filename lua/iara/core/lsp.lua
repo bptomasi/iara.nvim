@@ -19,14 +19,14 @@ local enabled = true
 
 local function default_action(action)
   return function()
-    action()
+    vim.lsp.buf[action]()
   end
 end
 
 ---Buffer mappings set on attach, removed when the last server detaches:
 ---`{ lhs, rhs, desc, modes? }` (Normal mode unless `modes` is given).
 local ATTACH_KEYMAPS = {
-  { "gd", default_action(vim.lsp.buf.definition), "Go to definition" },
+  { "gd", default_action("definition"), "Go to definition" },
   {
     "gx",
     function()
@@ -34,13 +34,13 @@ local ATTACH_KEYMAPS = {
     end,
     "Open documentation link",
   },
-  { "gD", default_action(vim.lsp.buf.declaration), "Go to declaration" },
+  { "gD", default_action("declaration"), "Go to declaration" },
   {
     "<leader>D",
-    default_action(vim.lsp.buf.type_definition),
+    default_action("type_definition"),
     "Go to type definition",
   },
-  { "<leader>ra", default_action(vim.lsp.buf.rename), "Rename symbol" },
+  { "<leader>ra", default_action("rename"), "Rename symbol" },
   {
     "K",
     function()
@@ -210,13 +210,19 @@ end
 ---@param filetypes string[]
 ---@param err IaraError
 function M.report_unavailable(name, filetypes, err)
+  local function notify()
+    local text = "Iara: %s disabled: %s"
+    vim.notify(text:format(name, err.message), vim.log.levels.WARN)
+  end
+  if vim.tbl_contains(filetypes, vim.bo.filetype) then
+    notify()
+    return
+  end
   vim.api.nvim_create_autocmd("FileType", {
-    group = vim.api.nvim_create_augroup("IaraLspMissing_" .. name, {}),
     pattern = filetypes,
-    once = true,
-    callback = function()
-      local text = "Iara: %s disabled: %s"
-      vim.notify(text:format(name, err.message), vim.log.levels.WARN)
+    callback = function(args)
+      vim.api.nvim_del_autocmd(args.id)
+      notify()
     end,
   })
 end

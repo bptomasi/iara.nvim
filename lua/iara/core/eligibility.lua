@@ -290,25 +290,29 @@ local INVALID = {
   message = "invalid buffer",
 }
 
+local function current_entry(bufnr)
+  local resolved = resolve(bufnr)
+  if not resolved then
+    return INVALID
+  end
+  local entry = track(resolved)
+  refresh(resolved, entry, false)
+  return entry
+end
+
 ---Cheap query: returns cached state and schedules a budgeted recheck
 ---when stale. Never scans a whole buffer synchronously.
 ---@param bufnr integer? 0 or nil for the current buffer.
 ---@return IaraEligibility
 function M.check(bufnr)
-  local resolved = resolve(bufnr)
-  if not resolved then
-    return vim.deepcopy(INVALID)
-  end
-  local entry = track(resolved)
-  refresh(resolved, entry, false)
-  return snapshot(entry)
+  return snapshot(current_entry(bufnr))
 end
 
 ---True only for state "eligible". Unknown counts as suspended.
 ---@param bufnr integer? 0 or nil for the current buffer.
 ---@return boolean
 function M.is_eligible(bufnr)
-  return M.check(bufnr).state == "eligible"
+  return current_entry(bufnr).state == "eligible"
 end
 
 ---Force a full recheck (text change, paste, reload trigger one too).
@@ -326,7 +330,7 @@ end
 ---@param bufnr integer? 0 or nil for the current buffer.
 ---@return string text "" when eligible, else a short reason.
 function M.statusline(bufnr)
-  local result = M.check(bufnr)
+  local result = current_entry(bufnr)
   if result.state == "eligible" then
     return ""
   end

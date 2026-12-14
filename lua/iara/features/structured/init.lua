@@ -12,8 +12,6 @@
 --- Mappings (normal mode, under the `Space y` group): `ys` key search,
 --- `yc` copy path, `yp` show path, `yt` toggle the breadcrumb. A
 --- `config.keymaps` entry for the same "<mode> <lhs>" wins.
-local json = require("iara.features.structured.json")
-local path = require("iara.features.structured.path")
 local ui = require("iara.features.structured.ui")
 
 local M = {}
@@ -72,6 +70,7 @@ end
 -- Targets ------------------------------------------------------------------
 
 local function request_target(bufnr, row, col, attempt, on_done)
+  local json = require("iara.features.structured.json")
   json.target_at(bufnr, row, col, function(target, err)
     local retry = err
       and err.code == "stale"
@@ -152,6 +151,7 @@ local function offer_source(target, err)
 end
 
 local function copy_target(target)
+  local path = require("iara.features.structured.path")
   local rendered, err = path.render(target)
   if not rendered then
     return offer_source(target, err)
@@ -162,6 +162,7 @@ local function copy_target(target)
 end
 
 local function show_target(target)
+  local path = require("iara.features.structured.path")
   local display = path.breadcrumb(target)
   local rendered, err = path.render(target)
   if rendered then
@@ -248,6 +249,7 @@ function M.search_keys()
   if format_of(bufnr) == "yaml" then
     return yaml_legacy().search_keys(bufnr)
   end
+  local json = require("iara.features.structured.json")
   json.index(bufnr, function(result)
     on_index(bufnr, result)
   end)
@@ -261,6 +263,7 @@ function M.retry()
   if format_of(bufnr) ~= "json" then
     return warn("cannot retry: not a JSON buffer")
   end
+  local json = require("iara.features.structured.json")
   if not json.retry(bufnr) then
     return notify("nothing to retry: JSON parsing is not suspended here")
   end

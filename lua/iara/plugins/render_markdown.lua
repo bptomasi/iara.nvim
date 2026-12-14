@@ -9,6 +9,9 @@ end
 
 return {
   "MeanderingProgrammer/render-markdown.nvim",
+  -- Install the renderer's handlers before normal filetype detection.
+  -- Lazy's FileType replay would source Markdown's syntax and ftplugin twice.
+  event = "BufReadPre *.md,*.markdown,*.mdown,*.mkd,*.mkdn,*.mdwn",
   ft = "markdown",
   cmd = "IaraMarkdownToggle",
   keys = {

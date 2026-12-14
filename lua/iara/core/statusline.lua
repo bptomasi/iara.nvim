@@ -134,7 +134,7 @@ local function root_part(bufnr)
   if not named and vim.b[bufnr].iara_context_root == nil then
     return ""
   end
-  return part("iara.core.root")
+  return part("iara.core.root", bufnr)
 end
 
 ---Clean description of a terminal buffer, nil for other buffers or when
@@ -293,8 +293,7 @@ end
 
 ---Icon, name, and markers of the file; a picker's title leads with the
 ---search glyph.
-local function draw_file(bufnr, path)
-  local title, picker = shown_title(bufnr)
+local function draw_file(bufnr, path, title, picker)
   local name = title
     or (path == "" and "[No Name]" or vim.fn.fnamemodify(path, ":t"))
   local icon = picker and icons.ACTIONS.grep or icons.file(path)
@@ -315,10 +314,11 @@ end
 ---File segment of `bufnr`, drawn again only when its state changed.
 local function file_segment(bufnr)
   local path = vim.api.nvim_buf_get_name(bufnr)
-  local key = file_key(bufnr, path, shown_title(bufnr))
+  local title, picker = shown_title(bufnr)
+  local key = file_key(bufnr, path, title)
   local cached = file_cache[bufnr]
   if not cached or cached.key ~= key then
-    cached = { key = key, text = draw_file(bufnr, path) }
+    cached = { key = key, text = draw_file(bufnr, path, title, picker) }
     file_cache[bufnr] = cached
   end
   return cached.text
@@ -373,8 +373,12 @@ end
 ---@param bufnr integer
 ---@return string
 function M.lsp_text(bufnr)
+  local lsp = package.loaded["vim.lsp"]
+  if not lsp then
+    return ""
+  end
   local names = {}
-  for _, client in ipairs(vim.lsp.get_clients({ bufnr = bufnr })) do
+  for _, client in ipairs(lsp.get_clients({ bufnr = bufnr })) do
     table.insert(names, client.name)
   end
   if #names == 0 then

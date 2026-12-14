@@ -107,7 +107,7 @@ M.TERMINAL = {
   "base07",
 }
 
-local COLOR_KEYS = { "fg", "bg", "sp" }
+local COLOR_KEYS = { fg = true, bg = true, sp = true }
 
 local function channels(hex)
   return tonumber(hex:sub(2, 3), 16),
@@ -145,23 +145,27 @@ function M.luminance(hex)
   return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
 end
 
----WCAG 2 contrast ratio of two "#rrggbb" colors, 1 to 21.
----@param a string
----@param b string
----@return number
-function M.contrast(a, b)
-  local high, low = M.luminance(a), M.luminance(b)
+local function contrast_ratio(high, low)
   if high < low then
     high, low = low, high
   end
   return (high + 0.05) / (low + 0.05)
 end
 
+---WCAG 2 contrast ratio of two "#rrggbb" colors, 1 to 21.
+---@param a string
+---@param b string
+---@return number
+function M.contrast(a, b)
+  return contrast_ratio(M.luminance(a), M.luminance(b))
+end
+
 ---Lowest contrast of `color` against any of `surfaces`.
 local function worst(color, surfaces)
+  local luminance = M.luminance(color)
   local lowest = math.huge
   for _, surface in ipairs(surfaces) do
-    lowest = math.min(lowest, M.contrast(color, surface))
+    lowest = math.min(lowest, contrast_ratio(luminance, surface))
   end
   return lowest
 end
@@ -182,11 +186,17 @@ end
 ---@param target string|nil Preferred direction (default black or white).
 ---@return string
 function M.readable(color, bg, ratio, target)
-  local surfaces = type(bg) == "table" and bg or { bg }
+  local surfaces = {}
+  for index, surface in ipairs(type(bg) == "table" and bg or { bg }) do
+    surfaces[index] = M.luminance(surface)
+  end
+  if worst(color, surfaces) >= ratio then
+    return color:lower()
+  end
   if not target or worst(target, surfaces) < ratio then
     target = extreme(surfaces)
   end
-  for step = 0, 20 do
+  for step = 1, 20 do
     local candidate = M.blend(target, color, step * 5)
     if worst(candidate, surfaces) >= ratio then
       return candidate
@@ -225,16 +235,15 @@ end
 local function resolve_spec(source, spec)
   local resolved = {}
   for key, value in pairs(spec) do
-    resolved[key] = value
-  end
-  for _, key in ipairs(COLOR_KEYS) do
-    if spec[key] ~= nil then
-      resolved[key] = color(source, spec[key])
-      if not resolved[key] then
-        local shown = vim.inspect(spec[key], { newline = " ", indent = "" })
+    if COLOR_KEYS[key] then
+      local hex = color(source, value)
+      if not hex then
+        local shown = vim.inspect(value, { newline = " ", indent = "" })
         return nil, ("unknown color %s = %s"):format(key, shown)
       end
+      value = hex
     end
+    resolved[key] = value
   end
   return resolved
 end

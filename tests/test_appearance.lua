@@ -135,6 +135,32 @@ T["git branch and nonzero counts come from Gitsigns"] = function()
   eq(status_raw():find("IaraStatusGitChanged", 1, true), nil)
 end
 
+T["a statusline shows the project of the window being drawn"] = function()
+  setup()
+  local dir = helpers.temp_dir()
+  for _, name in ipairs({ "first", "second" }) do
+    local project = dir .. "/" .. name
+    vim.fn.mkdir(project .. "/.git", "p")
+    helpers.write_file(project .. "/main.txt", name .. "\n")
+  end
+  local text = child.lua(
+    [[
+    local dir = ...
+    vim.o.columns = 120
+    vim.cmd.edit(dir .. "/first/main.txt")
+    local first = vim.api.nvim_get_current_win()
+    vim.cmd.vsplit(dir .. "/second/main.txt")
+    vim.g.statusline_winid = first
+    local text = require("iara.core.statusline").render()
+    vim.g.statusline_winid = nil
+    return text
+  ]],
+    { dir }
+  )
+  match(text, "first %(git%)")
+  eq(text:find("second (git)", 1, true), nil)
+end
+
 T["diagnostic counts appear and disappear with diagnostics"] = function()
   setup()
   edit("init.lua")
@@ -436,6 +462,29 @@ T["the tab line checks visibility once after each buffer batch"] = function()
     return { added, { checks, vim.o.showtabline } }
   ]])
   eq(states, { { 1, 2 }, { 1, 1 } })
+end
+
+T["the tab line formats only labels near the current buffer"] = function()
+  setup()
+  edit("active.lua")
+  local count = child.lua([[
+    vim.o.columns = 80
+    for index = 1, 100 do
+      vim.cmd.badd(("buffer-%03d.lua"):format(index))
+    end
+    local icons = require("iara.core.icons")
+    local original = icons.file
+    local calls = 0
+    icons.file = function(path)
+      calls = calls + 1
+      return original(path)
+    end
+    require("iara.core.tabline").render()
+    icons.file = original
+    return calls
+  ]])
+  eq(count > 0 and count < 10, true)
+  match(tab_text(), "active%.lua")
 end
 
 T["the current label leads with an accent bar"] = function()

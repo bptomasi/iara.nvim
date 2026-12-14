@@ -441,11 +441,27 @@ T["lazy.nvim loads the plugin for Markdown only"] = function()
   eq(marks(), {})
 end
 
+T["the first Markdown file runs FileType handlers once"] = function()
+  start_lazy_markdown()
+  child.lua([[
+    _G.markdown_filetype_calls = 0
+    vim.api.nvim_create_autocmd("FileType", {
+      pattern = "markdown",
+      callback = function()
+        _G.markdown_filetype_calls = _G.markdown_filetype_calls + 1
+      end,
+    })
+  ]])
+  open(NOTE)
+  eq(child.lua_get("_G.markdown_filetype_calls"), 1)
+  go(3)
+  has(row_text(marks(), 1), GLYPHS.headings[1])
+end
+
 T["the spec is lazy and declares the toggle"] = function()
   local spec = dofile(SPEC)
   eq(spec[1], "MeanderingProgrammer/render-markdown.nvim")
   eq(spec.ft, "markdown")
-  eq(spec.event, nil)
   eq(spec.lazy, nil)
   eq(spec.cmd, "IaraMarkdownToggle")
   eq(
