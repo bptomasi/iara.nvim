@@ -117,8 +117,9 @@ local function preview_row(state, ctx)
     return preview_placeholder(state, ctx.preview)
   end
   local record = row.iara
-  state.previewed = record
-  ctx.preview:set_title(view.display_path(record.path))
+  local path = view.row_path(row)
+  state.previewed = { path = path, kind = record.kind, row = record.row }
+  ctx.preview:set_title(view.display_path(path))
   local target = location(record)
   target.byte_start, target.byte_end = record.byte_start, record.byte_end
   state.previewer:show(ctx.preview, target)

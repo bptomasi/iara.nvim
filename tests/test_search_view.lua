@@ -117,6 +117,25 @@ T["long directories are cut at the left, keeping the base name"] = function()
   eq(text:sub(mark[1] + 1, mark[2]), "n")
 end
 
+T["scoped paths hide the directory prefix and keep match offsets"] = function()
+  local prefix = "infra/tf/"
+  local path = prefix .. "boot/providers.tf"
+  local record = file_record(path, { 0, #prefix + #"boot/" })
+  local s = snapshot({
+    mode = "files",
+    scope = { kind = "directory", path = "/project/infra/tf" },
+  }, { lane = lane("complete", 1), records = { record } })
+  local row = view.rows(s)[1]
+  eq(row.text, record.id)
+  eq(row.iara.path, path)
+  local chunks = view.format(row, 80)
+  local text = text_of(chunks)
+  eq(vim.endswith(text, " boot/providers.tf"), true)
+  local highlights = marks(chunks, "IaraSearchMatch")
+  eq(#highlights, 1)
+  eq(text:sub(highlights[1][1] + 1, highlights[1][2]), "p")
+end
+
 T["occurrences show a muted location and the marked match"] = function()
   local record = occurrence("a.ts", 11, 4, 13, "    useEffect(() => {})")
   local chunks = view.format({ iara = record }, 80)
@@ -150,6 +169,11 @@ T["content rows group occurrences under a file header"] = function()
   local header = view.format(rows[1], 60)
   eq(header[#header].virt_text, { { " 2 ", "IaraSearchGroupCount" } })
   eq(text_of(view.status(s, 0)), "2 matches in 1 file ")
+  s.request.scope = { kind = "directory", path = "/project/src" }
+  local scoped = view.rows(s)
+  eq(view.row_path(scoped[1]), "a.ts")
+  eq(view.row_path(scoped[2]), "a.ts")
+  eq(scoped[2].iara.path, "src/a.ts")
 end
 
 T["status counts files and shows a spinner while loading"] = function()

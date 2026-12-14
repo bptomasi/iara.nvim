@@ -138,8 +138,9 @@ end
 ---@param positions integer[]|nil Zero-based matched byte offsets.
 ---@param width integer
 ---@param file_hl string Highlight of the base name.
+---@param path_offset integer? Bytes removed from the start of the raw path.
 ---@return table[] chunks
-local function path_chunks(path, positions, width, file_hl)
+local function path_chunks(path, positions, width, file_hl, path_offset)
   local shown = M.display_path(path)
   local dir, base = shown:match("^(.*/)([^/]*)$")
   dir, base = dir or "", base or shown
@@ -154,7 +155,7 @@ local function path_chunks(path, positions, width, file_hl)
   -- Offsets index the raw path, so they apply only to unescaped paths.
   if positions and shown == path then
     local offset = #icon + (cut > 0 and #ELLIPSIS or 0)
-    match_marks(chunks, positions, cut, offset)
+    match_marks(chunks, positions, cut + (path_offset or 0), offset)
   end
   return chunks
 end
@@ -167,8 +168,16 @@ end
 
 local SELECTABLE = { file = true, occurrence = true }
 
-local function data_row(id, data)
-  return { text = id, positions = {}, iara = data }
+local function data_row(id, data, prefix)
+  local offset = prefix and vim.startswith(data.path, prefix) and #prefix or nil
+  return { text = id, positions = {}, iara = data, path_offset = offset }
+end
+
+---Path for display. The record carries the project-relative path used
+---by the search and picker actions.
+function M.row_path(row)
+  local path = row.iara.path
+  return row.path_offset and path:sub(row.path_offset + 1) or path
 end
 
 ---@param row table|nil
@@ -199,11 +208,20 @@ local function shown_lanes(snapshot)
   return lanes
 end
 
+local function directory_prefix(snapshot)
+  local scope = snapshot.request.scope
+  if scope.kind == "directory" then
+    local path = relative_to(snapshot.root.path, scope.path)
+    return path and path ~= "" and path .. "/" or nil
+  end
+end
+
 local function result_rows(snapshot)
   local rows = {}
+  local prefix = directory_prefix(snapshot)
   if shows_files(snapshot.request) then
     for _, record in ipairs(snapshot.files.records) do
-      table.insert(rows, data_row(record.id, record))
+      table.insert(rows, data_row(record.id, record, prefix))
     end
   end
   if not shows_content(snapshot.request) then
@@ -211,9 +229,9 @@ local function result_rows(snapshot)
   end
   for _, group in ipairs(snapshot.content.groups) do
     local data = { kind = "group", path = group.path, count = #group.records }
-    table.insert(rows, data_row("group:" .. group.path, data))
+    table.insert(rows, data_row("group:" .. group.path, data, prefix))
     for _, record in ipairs(group.records) do
-      table.insert(rows, data_row(record.id, record))
+      table.insert(rows, data_row(record.id, record, prefix))
     end
   end
   return rows
@@ -344,10 +362,11 @@ end
 
 ---A file header: icon, bold path, and its match count as a chip at the
 ---right edge.
-local function group_chunks(data, width)
+local function group_chunks(row, width)
+  local data = row.iara
   local count = " " .. data.count .. " "
   local room = width - #count - 1
-  local chunks = path_chunks(data.path, nil, room, "IaraSearchGroupFile")
+  local chunks = path_chunks(M.row_path(row), nil, room, "IaraSearchGroupFile")
   table.insert(chunks, {
     col = 0,
     virt_text = { { count, "IaraSearchGroupCount" } },
@@ -392,13 +411,19 @@ end
 function M.format(row, width)
   local data = row.iara
   if data.kind == "file" then
-    return path_chunks(data.path, data.positions, width, "IaraSearchFile")
+    return path_chunks(
+      M.row_path(row),
+      data.positions,
+      width,
+      "IaraSearchFile",
+      row.path_offset
+    )
   end
   if data.kind == "occurrence" then
     return occurrence_chunks(data)
   end
   if data.kind == "group" then
-    return group_chunks(data, width)
+    return group_chunks(row, width)
   end
   if data.kind == "placeholder" then
     return placeholder_chunks(data, width)

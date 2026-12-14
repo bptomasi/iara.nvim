@@ -240,6 +240,26 @@ T["Find files lists only file names, in rank order"] = function()
   eq(child.lua_get("T.status()"), " NORMAL  2 files ")
 end
 
+T["scoped Find files shortens paths in the list and preview"] = function()
+  local dir = manifest().root .. "/src"
+  open({
+    mode = "files",
+    query = "main.lua",
+    scope = { kind = "directory", path = dir },
+  })
+  has_row("file:src/main.lua")
+  rendered(" main%.lua%s*$")
+  wait_for([[(function()
+    local win = T.picker().preview.win.win
+    local title = vim.api.nvim_win_get_config(win).title
+    return type(title) == "table" and vim.iter(title):any(function(chunk)
+      return vim.endswith(chunk[1], " main.lua ")
+    end)
+  end)()]])
+  child.type_keys("<CR>")
+  wait_for("vim.api.nvim_buf_get_name(0) == ...", { dir .. "/main.lua" })
+end
+
 local function mock_pdf_preview()
   child.lua([[
     local api = vim.api
