@@ -68,6 +68,15 @@ function M.available()
   return true
 end
 
+-- Only native local Kitty can be assumed to support file offsets.
+-- Other protocol implementations and remote sessions keep PNG.
+function M.local_rgb()
+  return vim.env.KITTY_WINDOW_ID ~= nil
+    and vim.env.TERM == "xterm-kitty"
+    and not vim.env.SSH_CONNECTION
+    and not vim.env.SSH_TTY
+end
+
 function M.virtual_scroll()
   return sixel ~= nil
 end

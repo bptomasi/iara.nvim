@@ -2,6 +2,7 @@
 local proc = require("iara.core.proc")
 
 local M = {}
+M.fast_png_threshold = 1536
 
 local function run(path, argv, options, callback)
   return proc.spawn(argv, {
@@ -123,10 +124,57 @@ local function render(path, argv, output_path, callback)
   end)
 end
 
-function M.raster(path, page, prefix, size, callback, format)
+local function raster_page(path, page, prefix, size, callback, format)
   local output_path = prefix .. (format == "ppm" and ".ppm" or ".png")
   local argv = raster_command(path, page, page, prefix, size, format)
   return render(path, argv, output_path, callback)
+end
+
+-- Large PNGs compress faster at level 1. Keep Poppler's pixels and fall
+-- back to its own PNG writer if the converter cannot publish the image.
+local function large_png(path, page, prefix, size, callback, converter)
+  local output = prefix .. ".png"
+  local request = {}
+  function request:cancel(reason)
+    return self.job:cancel(reason)
+  end
+  local function convert(ppm, err)
+    if not ppm then
+      return callback(nil, err)
+    end
+    local argv = {
+      converter,
+      "-limit",
+      "thread",
+      "2",
+      ppm,
+      "-define",
+      "png:compression-level=1",
+      "-define",
+      "png:compression-filter=0",
+      "PNG24:" .. output,
+    }
+    request.job = render(path, argv, output, function(png, failure, bytes)
+      vim.uv.fs_unlink(ppm)
+      if png or not failure then
+        return callback(png, failure, bytes)
+      end
+      request.job = raster_page(path, page, prefix, size, callback, "png")
+    end)
+  end
+  request.job = raster_page(path, page, prefix, size, convert, "ppm")
+  return request
+end
+
+function M.raster(path, page, prefix, size, callback, format)
+  if format == "png" and size > M.fast_png_threshold then
+    local converter = vim.fn.executable("magick") == 1 and "magick"
+      or vim.fn.executable("convert") == 1 and "convert"
+    if converter then
+      return large_png(path, page, prefix, size, callback, converter)
+    end
+  end
+  return raster_page(path, page, prefix, size, callback, format)
 end
 
 function M.crop(path, page, prefix, crop, callback)

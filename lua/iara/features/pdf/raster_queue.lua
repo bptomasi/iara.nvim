@@ -5,11 +5,14 @@ function M.scroll_delay(view)
   return view.scrolled_at and 120 - (vim.uv.now() - view.scrolled_at) or 0
 end
 
-local function urgent_raster(view, pages, visible)
+local function urgent_raster(view, pages, visible, work)
   for index = 1, visible do
     local page = pages[index]
-    if not view.rasters[page] and view.raster_recovery[page] ~= false then
-      return page
+    local size = work.step_upgrade(view, page)
+    if
+      size or (not view.rasters[page] and view.raster_recovery[page] ~= false)
+    then
+      return page, size
     end
   end
 end
@@ -37,8 +40,13 @@ function M.first_idle(view, pages, visible, size_for)
   for index = visible + 1, #pages do
     local page = pages[index]
     local size = size_for(view, page)
+    local entry = view.rasters[page]
+    local upgrade = page == view.next_page
+      and entry
+      and entry.size < size
+      and entry.failed_size ~= size
     if
-      not view.rasters[page]
+      (not entry or upgrade)
       and view.raster_recovery[page] == nil
       and view.prefetch_failed[page] ~= size
     then
@@ -64,12 +72,12 @@ function M.batch_end(view, wanted, first, size, size_for)
   return last
 end
 
-local function load_visible(view, pages, count, first, work)
-  local retry = view.raster_recovery[first]
-  if retry then
-    return work.load(view, first, false, retry)
+local function load_visible(view, pages, count, first, work, upgrade)
+  local size = upgrade or view.raster_recovery[first]
+  if size then
+    return work.load(view, first, false, size)
   end
-  local size = work.adjacent_size(view, first)
+  size = work.visible_size(view, first)
   -- Page one can reuse the shared preview raster on the single-page path.
   if
     first > 1
@@ -81,7 +89,7 @@ local function load_visible(view, pages, count, first, work)
     for index = 1, count do
       visible[pages[index]] = true
     end
-    local last = M.batch_end(view, visible, first, size, work.adjacent_size)
+    local last = M.batch_end(view, visible, first, size, work.visible_size)
     if last > first then
       return work.batch(view, first, last, size)
     end
@@ -91,7 +99,7 @@ end
 
 function M.dispatch(view, pages, wanted, visible, neighbor, work)
   work.trim(view, wanted)
-  local urgent = urgent_raster(view, pages, visible)
+  local urgent, size = urgent_raster(view, pages, visible, work)
   if not urgent and not view.zoom_at then
     work.warm(view, neighbor)
   end
@@ -102,7 +110,7 @@ function M.dispatch(view, pages, wanted, visible, neighbor, work)
     end
   end
   if urgent then
-    return load_visible(view, pages, visible, urgent, work)
+    return load_visible(view, pages, visible, urgent, work, size)
   end
   if view.retiring or view.zoom_at or (view.detail and view.detail.work) then
     return

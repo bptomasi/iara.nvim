@@ -574,6 +574,88 @@ page_steps["J and K jump to page starts and honor counts"] = function(virtual)
   wait_page_start(1)
 end
 
+page_steps["a cold turn first draws at window resolution"] = function(virtual)
+  child.o.lines, child.o.columns = 112, 240
+  child.lua(
+    [[
+    local virtual = ...
+    local graphics = require("iara.features.pdf.graphics")
+    graphics.virtual_scroll = function() return virtual end
+    vim.env.IARA_TEST_PDF_PAGES = "12"
+    local picture = graphics.picture
+    graphics.picture = function(path, win, buf, rect)
+      local size = vim.fs.basename(path):match("^page%-7%-(%d+)")
+      if size and not _G.first_size then
+        _G.first_size = tonumber(size)
+        _G.screen_size = math.max(rect.width * 10, rect.height * 20)
+      end
+      return picture(path, win, buf, rect)
+    end
+  ]],
+    { virtual }
+  )
+  open()
+  wait_drawings(function(items)
+    return #items > 0
+  end)
+  child.type_keys("6J")
+  wait_drawings(function()
+    return child.lua_get("vim.w.iara_pdf_page == ' 7/12 '")
+  end)
+  eq(child.lua_get("_G.screen_size > 1536"), true)
+  eq(child.lua_get("_G.first_size >= _G.screen_size"), true)
+end
+
+graphical["Sixel stages a sharp run in the page turn direction"] = function()
+  child.o.lines, child.o.columns = 112, 240
+  child.lua([[
+    vim.env.IARA_TEST_PDF_PAGES = "12"
+    local graphics = require("iara.features.pdf.graphics")
+    graphics.virtual_scroll = function() return true end
+    _G.staged = {}
+    graphics.warm = function(path, _, backward)
+      local page, size = vim.fs.basename(path):match("^page%-(%d+)%-(%d+)")
+      if not backward and tonumber(size) > 1536 then
+        _G.staged[tonumber(page)] = true
+      end
+    end
+  ]])
+  open()
+  wait_drawings(function()
+    return child.lua_get("_G.staged[2] and _G.staged[3] and _G.staged[4]")
+  end)
+  child.type_keys("10J")
+  wait_drawings(function()
+    return child.lua_get("vim.w.iara_pdf_page == ' 11/12 '")
+  end)
+  child.type_keys("K")
+  wait_drawings(function()
+    return child.lua_get("_G.staged[9] and _G.staged[8] and _G.staged[7]")
+  end)
+end
+
+graphical["K prepares the top of the preceding page"] = function()
+  child.lua([[
+    local graphics = require("iara.features.pdf.graphics")
+    graphics.virtual_scroll = function() return true end
+    graphics.warm = function(path, _, backward)
+      local page = vim.fs.basename(path):match("^page%-(%d+)%-")
+      if vim.w.iara_pdf_page == " 2/3 " and page == "1" then
+        _G.warmed_top = not backward
+      end
+    end
+  ]])
+  open()
+  wait_page_start(1)
+  child.type_keys("2J")
+  wait_page_start(3)
+  child.type_keys("K")
+  wait_page_start(2)
+  wait_drawings(function()
+    return child.lua_get("_G.warmed_top == true")
+  end)
+end
+
 graphical["repeated page keys wait for an uncached page"] = function()
   child.lua([[
     vim.env.IARA_TEST_PDF_STREAM_BATCH = "yes"
@@ -1153,7 +1235,8 @@ T["visible pages batch together and fall back on failure"] = function()
   local call
   local work = {
     trim = function() end,
-    adjacent_size = function()
+    step_upgrade = function() end,
+    visible_size = function()
       return 768
     end,
     batch = function(_, first, last, size)
@@ -1530,6 +1613,31 @@ graphical["monochrome toggles in one PDF split at a time"] = function()
   child.cmd("wincmd p")
   child.type_keys("<C-r>")
   eq(child.lua_get("pdf_control().monochrome()"), vim.NIL)
+end
+
+T["local Kitty reads just the packed RGB bytes of a P6 file"] = function()
+  local path = helpers.temp_dir() .. "/page.ppm"
+  local header = "P6\n12 2\n255\n"
+  helpers.write_file(path, header .. ("x"):rep(72))
+  local packet = child.lua(
+    [[
+    local graphics = require("iara.features.pdf.graphics")
+    vim.env.KITTY_WINDOW_ID, vim.env.TERM = "3", "xterm-kitty"
+    vim.env.SSH_TTY, vim.env.SSH_CONNECTION = nil, nil
+    assert(graphics.local_rgb())
+    local images = require("iara.features.pdf.kitty_images")
+    local image, out = images.hold(...), {}
+    assert(images.upload(image, out))
+    images.release(image, out)
+    vim.env.SSH_TTY = "/dev/pts/1"
+    assert(not graphics.local_rgb())
+    return out[1]
+  ]],
+    { path }
+  )
+  eq(packet:find("f=24,", 1, true) ~= nil, true)
+  local fields = ("t=f,s=12,v=2,O=%d,S=72;"):format(#header)
+  eq(packet:find(fields .. vim.base64.encode(path), 1, true) ~= nil, true)
 end
 
 local function kitty_png()

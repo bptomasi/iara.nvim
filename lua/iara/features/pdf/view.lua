@@ -199,9 +199,12 @@ local function enqueue(view, moving)
   end
 end
 
+local function display_size(view, slot)
+  return math.max(slot.width * view.cell_width, slot.height * view.cell_height)
+end
+
 local function slot_size(view, slot)
-  local longest =
-    math.max(slot.width * view.cell_width, slot.height * view.cell_height)
+  local longest = display_size(view, slot)
   return math.min(
     geometry.raster_limit,
     math.max(768, math.ceil(longest / 256) * 256)
@@ -212,11 +215,44 @@ local function raster_size(view, page)
   return slot_size(view, view.slots[page])
 end
 
-local function adjacent_size(view, page)
-  -- Render a smaller source when chasing a moving viewport. Idle refresh
-  -- promotes visible pages to the same resolution as a stationary jump.
-  local limit = scroll_delay(view) > 0 and 768 or 1536
-  return math.min(limit, raster_size(view, page))
+local function visible_size(view, page)
+  local size = raster_size(view, page)
+  if view.step_slot and page == view.page_step.page then
+    return size
+  end
+  return scroll_delay(view) > 0 and math.min(768, size) or size
+end
+
+local function prefetch_size(view, page)
+  local size = visible_size(view, page)
+  if page == view.next_page then
+    return size
+  end
+  -- Keep a short run at reading resolution so Poppler can stream it
+  -- in one pass. Bound speculative work at high zoom.
+  for _, neighbor in ipairs(view.upcoming) do
+    if neighbor.page == page then
+      return math.min(2304, size)
+    end
+  end
+  return math.min(1536, size)
+end
+
+local function step_upgrade(view, page)
+  local slot = view.step_slot
+  local raster = view.rasters[page]
+  if not slot or page ~= view.page_step.page or not raster then
+    return
+  end
+  local minimum = math.min(geometry.raster_limit, display_size(view, slot))
+  local size = slot_size(view, slot)
+  if
+    raster.size < minimum
+    and raster.failed_size ~= size
+    and view.raster_recovery[page] == nil
+  then
+    return size
+  end
 end
 
 local function discard(entry)
@@ -230,8 +266,13 @@ local function discard(entry)
   end
 end
 
-local function raster_format(view)
-  return view.virtual and "ppm" or "png"
+local function raster_format(view, size)
+  if
+    view.virtual or (size > source.fast_png_threshold and graphics.local_rgb())
+  then
+    return "ppm"
+  end
+  return "png"
 end
 
 local function raster_prefix(view, page, size)
@@ -375,10 +416,9 @@ local function link_cached_page(view, page, request, prefix)
 end
 
 local function load_page(view, page, optional, size, picture_retry)
-  size = size
-    or (optional and adjacent_size(view, page) or raster_size(view, page))
+  size = size or raster_size(view, page)
   local prefix = raster_prefix(view, page, size)
-  local format = raster_format(view)
+  local format = raster_format(view, size)
   local identity = page == 1
     and not picture_retry
     and view.raster_recovery[page] == nil
@@ -461,16 +501,18 @@ local function publish_batch_page(view, batch, page, raster)
   return true
 end
 
+local function batch_current(view, batch)
+  return not view.closed
+    and view.graphical
+    and not batch.cancelled
+    and view.document:check()
+end
+
 local function batch_result(view, batch, pages)
   if not finish_raster_work(view, batch) then
     return vim.fn.delete(batch.dir, "rf")
   end
-  if
-    not view.closed
-    and view.graphical
-    and not batch.cancelled
-    and view.document:check()
-  then
+  if batch_current(view, batch) then
     for page = batch.first, batch.last do
       if not publish_batch_page(view, batch, page, pages[page]) then
         view.prefetch_failed[page] = batch.size
@@ -485,6 +527,11 @@ local function batch_result(view, batch, pages)
 end
 
 local function start_batch(view, first, last, size, optional)
+  local format = raster_format(view, size)
+  -- Large PNGs go through the single-page writer for faster compression.
+  if format == "png" and size > source.fast_png_threshold then
+    return load_page(view, first, optional, size)
+  end
   local dir = vim.uv.fs_mkdtemp(view.dir .. "/batch-XXXXXX")
   if not dir then
     return load_page(view, first, optional, size)
@@ -496,20 +543,8 @@ local function start_batch(view, first, last, size, optional)
     next = first,
     published = {},
     size = size,
-    format = raster_format(view),
+    format = format,
   }
-  local function on_page(page, raster)
-    if
-      not view.closed
-      and view.graphical
-      and not batch.cancelled
-      and view.document:check()
-    then
-      if publish_batch_page(view, batch, page, raster) then
-        enqueue(view)
-      end
-    end
-  end
   view.batch, view.raster_work = batch, batch
   view.job = source.batch(
     view.path,
@@ -521,13 +556,20 @@ local function start_batch(view, first, last, size, optional)
     function(pages)
       batch_result(view, batch, pages)
     end,
-    on_page
+    function(page, raster)
+      if
+        batch_current(view, batch)
+        and publish_batch_page(view, batch, page, raster)
+      then
+        enqueue(view)
+      end
+    end
   )
 end
 
 local function prefetch(view, queue, wanted, visible_count)
   local first, size =
-    raster_queue.first_idle(view, queue, visible_count, adjacent_size)
+    raster_queue.first_idle(view, queue, visible_count, prefetch_size)
   if not first then
     return
   end
@@ -536,12 +578,12 @@ local function prefetch(view, queue, wanted, visible_count)
   -- the nearest previous page first even if another page is missing.
   if view.detail_direction ~= -1 and first ~= 1 then
     local last =
-      raster_queue.batch_end(view, wanted, first, size, adjacent_size)
+      raster_queue.batch_end(view, wanted, first, size, prefetch_size)
     if last > first then
       return start_batch(view, first, last, size, true)
     end
   end
-  load_page(view, first, true)
+  load_page(view, first, true, size)
 end
 
 local function settle_after_scroll(view)
@@ -567,6 +609,14 @@ local function warm_next(view, neighbor)
     return
   end
   local slot, backward = neighbor.slot, neighbor.backward
+  if neighbor.page == view.next_page and scroll_delay(view) <= 0 then
+    local minimum = math.min(geometry.raster_limit, display_size(view, slot))
+    if
+      raster.size < minimum and raster.failed_size ~= slot_size(view, slot)
+    then
+      return
+    end
+  end
   local warmed = raster.warmed
   if
     warmed
@@ -578,6 +628,20 @@ local function warm_next(view, neighbor)
   end
   raster.warmed = { slot = slot, offset = slot.offset, backward = backward }
   graphics.warm(raster.path, slot, backward)
+end
+
+local function warm_neighbors(view, neighbor)
+  warm_next(view, neighbor)
+  if not view.virtual or scroll_delay(view) > 0 then
+    return
+  end
+  for _, upcoming in ipairs(view.upcoming) do
+    local raster = view.rasters[upcoming.page]
+    if not raster or raster.size < display_size(view, upcoming.slot) then
+      break
+    end
+    warm_next(view, upcoming)
+  end
 end
 
 local function sharpen_page(view, queue, visible_count)
@@ -609,11 +673,12 @@ end
 
 local raster_work = {
   trim = update_cache,
-  warm = warm_next,
+  warm = warm_neighbors,
   load = load_page,
   batch = start_batch,
   preempt = preempt_raster,
-  adjacent_size = adjacent_size,
+  visible_size = visible_size,
+  step_upgrade = step_upgrade,
   sharpen = sharpen_page,
   retry_picture = retry_picture,
   prefetch = prefetch,
@@ -1117,6 +1182,13 @@ local function window_pages(view, win, pane, add)
   if selection then
     selection:visible(first, last)
   end
+  local step = view.page_step
+  if step and step.win == win and step.page == first and step.row == top then
+    view.step_slot = pane.pages[first]
+    if step_upgrade(view, first) then
+      return first - 1, last + 1
+    end
+  end
   -- Keep requesting new pages while the last complete viewport stays up.
   if not viewport_ready(view, pane, first, last, top) then
     return first - 1, last + 1
@@ -1156,7 +1228,14 @@ local function visible_windows(view)
   return windows
 end
 
-local function collect_neighbors(adjacent, pane, before, after, backward)
+local function collect_neighbors(
+  adjacent,
+  pane,
+  before,
+  after,
+  backward,
+  whole_page
+)
   local function append(page, from_bottom)
     local slot = pane.pages[page]
     if slot then
@@ -1164,7 +1243,7 @@ local function collect_neighbors(adjacent, pane, before, after, backward)
       adjacent[#adjacent + 1] = {
         page = page,
         slot = slot,
-        backward = from_bottom,
+        backward = from_bottom and not whole_page,
       }
     end
   end
@@ -1175,7 +1254,9 @@ local function collect_neighbors(adjacent, pane, before, after, backward)
   for offset = 0, 2 do
     append(first + offset * step, backward)
   end
+  local run_end = #adjacent
   append(backward and after or before, not backward)
+  return run_end
 end
 
 local function prepare_endpoints(view, win, add)
@@ -1197,18 +1278,32 @@ local function prepare_endpoints(view, win, add)
 end
 
 local function draw_visible(view, windows, queue, add)
-  local adjacent = {}
+  local adjacent, primary_end = {}, nil
   for _, win in ipairs(windows) do
     local pane = window_layout(view, win)
     local before, after = window_pages(view, win, pane, add)
     local backward = view.scroll_win == win and view.detail_direction == -1
-    collect_neighbors(adjacent, pane, before, after, backward)
+    local step = view.page_step
+    local run_end = collect_neighbors(
+      adjacent,
+      pane,
+      before,
+      after,
+      backward,
+      step and step.win == win
+    )
+    primary_end = primary_end or run_end
   end
   local visible_count = #queue
   local next_neighbor
-  for _, neighbor in ipairs(adjacent) do
+  view.upcoming = {}
+  for index, neighbor in ipairs(adjacent) do
     if add(neighbor.page, neighbor.slot, false) then
-      next_neighbor = next_neighbor or neighbor
+      if not next_neighbor then
+        next_neighbor = neighbor
+      elseif index <= primary_end then
+        view.upcoming[#view.upcoming + 1] = neighbor
+      end
     end
   end
   prepare_endpoints(view, windows[1], add)
@@ -1218,6 +1313,7 @@ end
 local function page_requests(view, windows)
   local queue, wanted, visible_pages = {}, {}, {}
   view.slots = {}
+  view.step_slot = nil
   view.picture_retry = nil
   local function add(page, slot, visible)
     local old = view.slots[page]
@@ -1238,6 +1334,7 @@ local function page_requests(view, windows)
     end
   end
   local visible, neighbor = draw_visible(view, windows, queue, add)
+  view.next_page = neighbor and neighbor.page
   for page, slot in pairs(view.recovery_slots) do
     if not visible_pages[page] or view.slots[page] ~= slot then
       view.recovery_slots[page], view.raster_recovery[page] = nil, nil
@@ -1343,6 +1440,9 @@ refresh = function(view)
 end
 
 local function mark_motion(view, win, direction)
+  if view.page_step and view.page_step.win == win then
+    view.page_step = nil
+  end
   view.scroll_win = win
   view.detail_direction = direction
   view.scrolled_at = vim.uv.now()
@@ -1783,6 +1883,7 @@ local function zoom(view, change)
   end
   if target ~= pane.zoom then
     view.detail_direction = nil
+    view.page_step = nil
     pane.zoom_direction = (target >= pane.zoom or target == 100) and 1 or -1
     pane.zoom = target
     if view.virtual then
@@ -1857,10 +1958,12 @@ go = function(view, target, direction)
       vim.fn.winrestview({ lnum = row, col = 0, topline = row })
     end
     if direction then
-      mark_motion(view, win, direction)
-    else
-      enqueue(view)
+      -- Whole-page steps have a known landing position. They can prepare
+      -- a full resolution frame even while the key is repeating.
+      view.scroll_win, view.detail_direction = win, direction
+      view.scrolled_at = nil
     end
+    enqueue(view)
     return page, row
   elseif page ~= view.page and not view.graphical then
     view.page = page
@@ -2477,9 +2580,11 @@ end
 local function native_motion(view)
   -- WinScrolled can report several windows, with the terminal first.
   local event = vim.v.event
+  local step = view.page_step
   for win in pairs(view.pictures) do
     local change = event[tostring(win)]
-    if change and change.topline ~= 0 then
+    local landing = step and step.win == win and topline(view, win) == step.row
+    if change and change.topline ~= 0 and not landing then
       mark_motion(view, win, change.topline > 0 and 1 or -1)
       return
     end

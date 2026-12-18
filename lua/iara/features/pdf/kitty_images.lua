@@ -37,11 +37,13 @@ function M.hold(path)
       image.can_retry = true
     end
   else
-    local width, height = require("iara.features.pdf.image_size").read(path)
+    local width, height, offset =
+      require("iara.features.pdf.image_size").read(path)
     next_id = next_id + 1
     image = {
       id = next_id,
       path = path,
+      offset = offset,
       width = width,
       height = height,
       bytes = width * height * 4,
@@ -87,6 +89,16 @@ function M.clear(out)
 end
 
 local function transmit(image, out)
+  -- Poppler P6 stores packed RGB immediately after its header.
+  if image.offset then
+    local control = "a=t,f=24,q=2,i=%d,t=f,s=%d,v=%d,O=%d,S=%d"
+    local width, height = image.width, image.height
+    out[#out + 1] = protocol.packet(
+      control:format(image.id, width, height, image.offset, width * height * 3),
+      vim.base64.encode(image.path)
+    )
+    return true
+  end
   local control = ("a=t,f=100,q=2,i=%d,"):format(image.id)
   if not vim.env.SSH_CONNECTION and not vim.env.SSH_TTY then
     out[#out + 1] =

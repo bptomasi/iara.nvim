@@ -4,11 +4,15 @@ local M = {}
 function M.read(path)
   local file = assert(io.open(path, "rb"))
   if vim.endswith(path, ".ppm") then
-    local magic, size = file:read("*l", "*l")
+    local magic, size, maximum = file:read("*l", "*l", "*l")
+    local offset = file:seek()
     file:close()
     local w, h = (size or ""):match("^(%d+) (%d+)$")
-    assert(magic == "P6" and w and h, "Could not read the PDF thumbnail.")
-    return tonumber(w), tonumber(h)
+    assert(
+      magic == "P6" and maximum == "255" and w and h and offset,
+      "Could not read the PDF thumbnail."
+    )
+    return tonumber(w), tonumber(h), offset
   end
   local header = file:read(24)
   file:close()

@@ -122,6 +122,35 @@ T["reloads an open PDF after the document is replaced"] = function()
   eq(child.api.nvim_get_current_buf(), bufnr)
 end
 
+T["large PNG rendering keeps the requested pixel dimensions"] = function()
+  if vim.fn.executable("pdftoppm") == 0 then
+    MiniTest.skip("pdftoppm is required for PNG rendering")
+  end
+  local dir = helpers.temp_dir()
+  local file = dir .. "/sharp.pdf"
+  write_pdf(file, { "Small text at full resolution" })
+  local rendered = child.lua(
+    [[
+    local file, prefix = ...
+    local raster = require("iara.features.pdf.source")
+    local done, result, failure
+    raster.raster(file, 1, prefix, 2304, function(path, err, bytes)
+      result, failure, done = { path, bytes }, err, true
+    end, "png")
+    assert(vim.wait(6000, function() return done end), "PNG render timed out")
+    assert(result[1], failure)
+    local width, height =
+      require("iara.features.pdf.image_size").read(result[1])
+    return { width, height, vim.fn.filereadable(prefix .. ".ppm"), result[2] }
+  ]],
+    { file, dir .. "/page" }
+  )
+  eq(rendered[1], 1781)
+  eq(rendered[2], 2304)
+  eq(rendered[3], 0)
+  eq(rendered[4] > 0, true)
+end
+
 local function search_marks()
   return child.lua([[
     local rows = {}
