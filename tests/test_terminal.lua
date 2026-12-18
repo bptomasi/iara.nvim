@@ -368,8 +368,8 @@ local function open_zsh()
     MiniTest.skip("zsh is unavailable")
   end
   local dir = helpers.temp_dir()
-  helpers.write_file(
-    dir .. "/.zshrc",
+  helpers.zsh_config(
+    dir,
     table.concat({
       "PROMPT='iara-vi> '",
       "bindkey -v",

@@ -93,6 +93,13 @@ function helpers.write_file(path, content)
   file:close()
 end
 
+---Keep system zshrc prompts (notably Ubuntu's compinit) out of the PTY.
+---The Iara startup hook still loads this directory's own startup files.
+function helpers.zsh_config(dir, rc)
+  helpers.write_file(dir .. "/.zshenv", "unsetopt GLOBAL_RCS\n")
+  helpers.write_file(dir .. "/.zshrc", rc)
+end
+
 ---Environment for a Neovim subprocess with fresh XDG directories.
 ---@param extra table<string, string>|nil Additional variables.
 ---@return table<string, string>

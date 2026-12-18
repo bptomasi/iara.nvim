@@ -185,7 +185,7 @@ T["Esc edits the live zsh prompt in the side panel"] = function()
     MiniTest.skip("zsh is unavailable")
   end
   local rc = "PROMPT='iara-zsh> '\nKEYTIMEOUT=1\n"
-  helpers.write_file(project .. "/.zshrc", rc)
+  helpers.zsh_config(project, rc)
   child:lua(
     [[
     vim.env.ZDOTDIR = ...

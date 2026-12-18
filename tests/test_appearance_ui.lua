@@ -806,7 +806,7 @@ local function start_terminal_for_shortcuts(shell, target)
   local file = lua_file()
   local dir = vim.fs.dirname(file)
   helpers.write_file(vim.fs.joinpath(dir, target), "test\n")
-  helpers.write_file(dir .. "/.zshrc", "PROMPT='iara-shortcuts> '\n")
+  helpers.zsh_config(dir, "PROMPT='iara-shortcuts> '\n")
   local which_key = pinned_plugin("folke/which-key.nvim")
   local snacks = pinned_plugin("folke/snacks.nvim")
   start({
