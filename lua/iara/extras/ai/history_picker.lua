@@ -15,6 +15,8 @@ local HINTS = {
     { "go", "source" },
     { "*", "favorite" },
     { "b", "favorites" },
+    { "p", "project" },
+    { "/", "answer text" },
     { "d", "delete" },
   },
   insert = {
@@ -206,10 +208,14 @@ local function format(entry)
   }
 end
 
-local function items(entries, favorites)
+local function items(entries, favorites, project, matches)
   local result = {}
   for _, entry in ipairs(entries) do
-    if not favorites or entry.saved then
+    if
+      (not project or entry.workspace == project)
+      and (not favorites or entry.saved)
+      and (not matches or matches[entry.id])
+    then
       result[#result + 1] = {
         id = entry.id,
         title = entry.title,
@@ -218,7 +224,7 @@ local function items(entries, favorites)
         time = entry.time,
         saved = entry.saved,
         text = table.concat(
-          { entry.title, entry.source, metadata(entry) },
+          { entry.title, entry.source, metadata(entry), entry.workspace or "" },
           " "
         ),
       }
@@ -270,8 +276,45 @@ local function delete_entry(picker, entry, state)
   end)
 end
 
+-- Keep only matching IDs. Stop reading as soon as a newer search takes over.
+local function search_answers(picker, state, query)
+  local matches, index = {}, 0
+  local entries = state.entries
+  state.scan = matches
+  if query == "" then
+    state.matches = nil
+    return picker:find()
+  end
+  local needle = vim.fn.tolower(query)
+  local function step()
+    if picker.closed or state.scan ~= matches then
+      return
+    end
+    index = index + 1
+    local entry = entries[index]
+    if not entry then
+      state.matches = matches
+      return picker:find()
+    end
+    history.read_async(entry.id, function(record)
+      if record and vim.fn.tolower(record.answer):find(needle, 1, true) then
+        matches[entry.id] = true
+      end
+      step()
+    end)
+  end
+  step()
+end
+
 local function picker_actions(state, controls)
   local actions = controls:actions()
+  actions.iara_answer_text = function(picker)
+    vim.ui.input({ prompt = "Answer contains (empty clears): " }, function(text)
+      if text and not picker.closed then
+        search_answers(picker, state, vim.trim(text))
+      end
+    end)
+  end
   actions.iara_answer_source = function(picker, entry)
     open_source(picker, entry, state)
   end
@@ -281,6 +324,11 @@ local function picker_actions(state, controls)
   actions.iara_saved_answers = function(picker)
     state.favorites = not state.favorites
     picker.title = state.favorites and "Favorite answers" or "Ask AI history"
+    picker:find()
+  end
+  actions.iara_project_answers = function(picker)
+    state.project_only = not state.project_only
+    picker.title = state.project_only and "Project answers" or "Ask AI history"
     picker:find()
   end
   actions.iara_delete_answer = function(picker, entry)
@@ -293,6 +341,8 @@ local function picker_keys(window)
   local keys = modal.keys(window)
   keys["*"] = "iara_save_answer"
   keys.b = "iara_saved_answers"
+  keys["/"] = "iara_answer_text"
+  keys.p = "iara_project_answers"
   keys.d = "iara_delete_answer"
   keys.go = "iara_answer_source"
   for _, key in ipairs({ "s", "v", "<c-s>", "<c-v>", "<c-t>", "<c-q>" }) do
@@ -301,7 +351,7 @@ local function picker_keys(window)
   return keys
 end
 
-local function open_picker(snacks, query, entries, on_open)
+local function open_picker(snacks, query, entries, on_open, project)
   modal.define_highlights()
   layout.define_highlights()
   local controls = modal.new()
@@ -310,7 +360,12 @@ local function open_picker(snacks, query, entries, on_open)
     title = "Ask AI history",
     pattern = query,
     finder = function()
-      return items(state.entries, state.favorites)
+      return items(
+        state.entries,
+        state.favorites,
+        state.project_only and project,
+        state.matches
+      )
     end,
     format = format,
     preview = function(ctx)
@@ -353,7 +408,7 @@ local function fallback(query, entries, on_open)
   end)
 end
 
-local function show(query, entries, err, on_open)
+local function show(query, entries, err, on_open, project)
   if err then
     return warn(err)
   end
@@ -362,7 +417,7 @@ local function show(query, entries, err, on_open)
   end
   local ok, snacks = pcall(require, "snacks")
   if ok and snacks.picker then
-    return open_picker(snacks, query, entries, on_open)
+    return open_picker(snacks, query, entries, on_open, project)
   end
   fallback(query, entries, on_open)
 end
@@ -370,7 +425,7 @@ end
 local request = 0
 
 ---Browse history and call `on_open` after a saved answer receives focus.
-function M.open(query, on_open)
+function M.open(query, on_open, project)
   request = request + 1
   local generation = request
   local win, buf = api.nvim_get_current_win(), api.nvim_get_current_buf()
@@ -380,7 +435,7 @@ function M.open(query, on_open)
       and win == api.nvim_get_current_win()
       and buf == api.nvim_get_current_buf()
     then
-      show(query or "", entries, err, on_open)
+      show(query or "", entries, err, on_open, project or vim.fn.getcwd())
     end
   end))
 end

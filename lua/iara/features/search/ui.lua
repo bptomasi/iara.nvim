@@ -449,11 +449,10 @@ local function remember_intent(state)
       selected[row.text] = true
     end
   end
-  local snapshot = state.session:snapshot()
   last_intent = {
-    root = snapshot.root.path,
-    request = snapshot.request,
-    chain = vim.deepcopy(state.chain),
+    root = state.session.root.path,
+    request = vim.deepcopy(state.session.request),
+    chain = state.chain,
     cursor_id = view.is_selectable(current) and current.text or state.cursor_id,
     selected = selected,
   }
@@ -470,9 +469,10 @@ local function restore_intent(state, snapshot)
   if not vim.deep_equal(intent.request, snapshot.request) then
     return
   end
-  state.chain = vim.deepcopy(intent.chain)
+  state.chain = intent.chain
   state.cursor_id = intent.cursor_id
-  state.pending_selection = vim.deepcopy(intent.selected)
+  state.pending_selection = intent.selected
+  last_intent = nil
 end
 
 -- Controls --------------------------------------------------------------
@@ -483,7 +483,7 @@ end
 
 ---Directory and file scopes come from the buffer the search started in.
 local function next_scope(state)
-  local kind = state.session:snapshot().request.scope.kind
+  local kind = state.session.request.scope.kind
   local file = state.invoking_file
   if not file or kind == "file" then
     return { kind = "root" }
@@ -508,7 +508,7 @@ end
 ---Edit the path glob in a separate prompt. A typed query (such as
 ---`*.lua`) is offered as the glob and cleared once it becomes one.
 local function edit_glob(state, picker)
-  local request = state.session:snapshot().request
+  local request = state.session.request
   local from_query = request.query ~= ""
   local default = from_query and request.query or request.glob or ""
   vim.ui.input(
@@ -520,7 +520,7 @@ local function edit_glob(state, picker)
           changes.query = ""
         end
         update(state, changes)
-        set_query(state, state.session:snapshot().request.query)
+        set_query(state, state.session.request.query)
       end
       if not state.closed then
         picker:focus("input")
@@ -577,7 +577,7 @@ local function scope_of(state, path)
   if path == "" then
     return { kind = "root" }
   end
-  local root = state.session:snapshot().root.path
+  local root = state.session.root.path
   return { kind = "directory", path = vim.fs.joinpath(root, path) }
 end
 
@@ -659,7 +659,7 @@ end
 ---@param state table
 ---@return string
 local function quickfix_title(state)
-  local request = state.session:snapshot().request
+  local request = state.session.request
   local text = ("Iara search: %s"):format(request.query)
   if request.glob then
     text = text .. (" (glob %s)"):format(request.glob)
@@ -713,7 +713,7 @@ local function export_quickfix(state, picker)
 end
 
 local function toggle(state, _, field)
-  local request = state.session:snapshot().request
+  local request = state.session.request
   update(state, { [field] = not request[field] })
   if state.dir then
     -- The tree follows the switches; the session cached the old one.
@@ -722,7 +722,7 @@ local function toggle(state, _, field)
 end
 
 local function cycle_case(state)
-  local case = state.session:snapshot().request.case
+  local case = state.session.request.case
   update(state, { case = CASE_ORDER[case] or "smart" })
 end
 

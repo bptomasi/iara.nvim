@@ -50,6 +50,8 @@ local SCROLLBACK = key_set({
   "v",
   "V",
   "<C-v>",
+  "[",
+  "]",
   "<PageUp>",
   "<PageDown>",
   "<C-b>",

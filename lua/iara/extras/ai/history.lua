@@ -58,6 +58,7 @@ function M.save(turn, label, origin)
   local time, usec = uv.gettimeofday()
   local entry = {
     time = time,
+    workspace = turn.workspace,
     source = summary(label, 240),
     backend = turn.backend,
     title = summary(turn.question, 240),

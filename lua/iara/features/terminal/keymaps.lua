@@ -165,6 +165,10 @@ function M.map_buffer(terminal, bufnr)
       desc = mapping.desc,
     })
   end
+  local record = require("iara.features.terminal.registry").for_buffer(bufnr)
+  if record and record.role ~= "agent" then
+    require("iara.features.terminal.output").attach(record, user_keymaps)
+  end
   for direction, name in pairs(WINDOW_DIRECTIONS) do
     map_window_navigation(bufnr, direction, name)
   end

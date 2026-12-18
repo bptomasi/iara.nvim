@@ -73,6 +73,12 @@ test: ## Run the test suite, or one file with TEST=tests/test_x.lua
 check: ## Run fmt-check, lint, and every test (scripts/check.sh)
 	MAKE="$(MAKE)" scripts/check.sh
 
+.PHONY: bench-workflows
+bench-workflows: ## Check latency and memory budgets
+	@set -eu; work=$$(mktemp -d); trap 'rm -rf "$$work"' EXIT; \
+		XDG_STATE_HOME="$$work" IARA_BENCH="$$work" NVIM_LOG_FILE=/dev/null \
+		"$(NVIM_BIN)" --clean -l tests/bench_workflows.lua
+
 bench: ## Benchmark filename scoring (BENCH_PATHS=100000)
 	NVIM_LOG_FILE=/dev/null "$(NVIM_BIN)" --clean -l \
 		tests/bench_fuzzy.lua "$(BENCH_PATHS)"

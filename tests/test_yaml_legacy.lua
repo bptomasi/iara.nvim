@@ -296,4 +296,13 @@ T["decodes YAML-only escapes and folded key lines"] = function()
   eq(scalar.decode([["\uD800"]], "double_quote_scalar"), nil)
 end
 
+T["preserves inline spaces and folds breaks next to escapes"] = function()
+  local decode = require("iara.features.structured.yaml_scalar").decode
+  local padded = "key" .. (" "):rep(4096) .. "suffix"
+  eq(decode(padded, "plain_scalar"), padded)
+  eq(decode("one \t\r\n  \r\n two", "plain_scalar"), "one\ntwo")
+  eq(decode([["a\tb  ]] .. '\n  c\\n"', "double_quote_scalar"), "a\tb c\n")
+  eq(decode("'a''b   \n c'", "single_quote_scalar"), "a'b c")
+end
+
 return T

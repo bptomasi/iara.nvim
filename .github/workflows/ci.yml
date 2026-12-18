@@ -69,3 +69,5 @@ jobs:
         run: make tools
       - name: Check formatting, lint, and tests
         run: make check
+      - name: Check workflow performance budgets
+        run: make bench-workflows

@@ -117,6 +117,25 @@ T["the file picker opens PDFs and page changes cancel renders"] = function()
   eq(vim.fn.readfile(log), { "1", "2", "3" })
 end
 
+T["a cancelled text page is requested again after reversing"] = function()
+  open()
+  wait_page(1)
+  child.lua([[
+    local source = require("iara.features.pdf.source")
+    local original = source.text
+    source.text = function(_, page, callback)
+      assert(page == 2)
+      source.text = original
+      _G.cancelled = callback
+      return { cancel = function() end }
+    end
+  ]])
+  child.type_keys("j", "j", "k")
+  child.lua("_G.cancelled(nil, nil)")
+  wait_page(2)
+  eq(vim.fn.readfile(log), { "1", "2" })
+end
+
 T["jumps to a numbered text page by prompt or count"] = function()
   open()
   wait_page(1)
@@ -572,6 +591,66 @@ page_steps["J and K jump to page starts and honor counts"] = function(virtual)
   wait_page_start(3)
   child.type_keys("2K", "K")
   wait_page_start(1)
+end
+
+page_steps["bookmarks, jump history and position survive reopening"] = function(
+  virtual
+)
+  child.lua(
+    [[
+    local virtual = ...
+    require("iara.features.pdf.graphics").virtual_scroll =
+      function() return virtual end
+  ]],
+    { virtual }
+  )
+  open()
+  wait_page_start(1)
+  child.type_keys("J")
+  wait_page_start(2)
+  child.type_keys("ma", "G")
+  wait_page_start(3)
+  child.type_keys("<C-o>")
+  wait_page_start(2)
+  child.type_keys("<C-i>")
+  wait_page_start(3)
+  child.type_keys("q")
+  open()
+  wait_page_start(3)
+  child.type_keys("'a")
+  wait_page_start(2)
+end
+
+page_steps["thumbnail jumps and presentation restore the UI"] = function(
+  virtual
+)
+  child.lua(
+    [[
+    local virtual = ...
+    require("iara.features.pdf.graphics").virtual_scroll =
+      function() return virtual end
+  ]],
+    { virtual }
+  )
+  open()
+  wait_page_start(1)
+  local status, tabs = child.o.laststatus, child.o.showtabline
+  child.type_keys("gt", "j", "<CR>")
+  wait_page_start(2)
+  child.type_keys("gP")
+  eq(child.o.laststatus, 0)
+  child.cmd("tabprevious")
+  eq(child.o.laststatus, status)
+  eq(child.o.showtabline, tabs)
+  child.cmd("tabnext")
+  eq(child.o.laststatus, 0)
+  eq(child.o.showtabline, 0)
+  child.type_keys("J")
+  wait_page_start(3)
+  child.type_keys("gP")
+  eq(child.o.laststatus, status)
+  eq(child.o.showtabline, tabs)
+  wait_page_start(3)
 end
 
 page_steps["a cold turn first draws at window resolution"] = function(virtual)

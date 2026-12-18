@@ -952,8 +952,9 @@ function M.jump(location, command) end
 ---quickfix `:cfirst` lands where the picker does.
 ---@param location IaraPickerLocation
 ---@param col integer?
+---@param cache table? Shared only within one synchronous export.
 ---@return integer column Zero-based, never negative.
-function M.buffer_column(location, col) end
+function M.buffer_column(location, col, cache) end
 
 ---@class IaraPreviewTarget
 ---@field path string? Absolute file to read from disk.

@@ -59,7 +59,17 @@ local function workspace(popup, rows, handlers)
     handlers.model
   )
   add(rows, "Thinking · " .. (chat.effort or "CLI default"), "IaraAskMeta")
-  add(rows, "", nil)
+  local turn = chat.turns[#chat.turns]
+  if turn and turn.bytes then
+    local label = ("Sent · %.1f/256 KiB"):format(turn.bytes / 1024)
+    add(rows, label, "IaraAskMeta")
+    if turn.tokens then
+      add(rows, "Input tokens · " .. turn.tokens, "IaraAskMeta")
+    end
+  end
+  if not (turn and turn.bytes) then
+    add(rows, "", nil)
+  end
 end
 
 local function entries(popup)

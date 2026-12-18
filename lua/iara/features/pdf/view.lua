@@ -1,4 +1,6 @@
 --- Read-only PDF buffer with native window scrolling and a small raster cache.
+local reading_store = require("iara.features.pdf.reading")
+local disk = require("iara.features.pdf.disk")
 local source = require("iara.features.pdf.source")
 local Document = require("iara.features.pdf.document")
 local graphics = require("iara.features.pdf.graphics")
@@ -89,7 +91,9 @@ local function text_page(view)
     if view.closed or not view.document:check() then
       return
     end
-    if page ~= view.page then
+    -- A quick reversal may return to the same page before cancellation
+    -- completes. The source reports cancellation as two nil values.
+    if page ~= view.page or (not lines and not err) then
       return text_page(view)
     end
     view.text_loaded_page = lines and page or nil
@@ -150,7 +154,8 @@ local function use_text(view, reason, page)
   unmap_scroll_keys(view)
   clear_pictures(view)
   detail.close(view.detail, view.panes)
-  local display = vim.fn.win_findbuf(view.buf)[1]
+  local windows = vim.fn.win_findbuf(view.buf)
+  local display = windows[1]
   local pane = display and window_layout(view, display)
   if page then
     view.page = page
@@ -161,7 +166,7 @@ local function use_text(view, reason, page)
   end
   view.pages, view.panes, view.graphical = nil, {}, false
   unwatch_pointer(view.buf)
-  for _, win in ipairs(vim.fn.win_findbuf(view.buf)) do
+  for _, win in ipairs(windows) do
     vim.w[win].iara_pdf_page = nil
   end
   if reason then
@@ -365,6 +370,14 @@ local function publish_page_cache(view, request, path, bytes)
   end
 end
 
+local function accept_page(view, page, request, path, bytes)
+  if not request.cached then
+    disk.store(view, page, request.size, path)
+  end
+  store_page(view, page, request.size, path, bytes)
+  publish_page_cache(view, request, path, bytes)
+end
+
 local function finish_page(view, page, request, path, err, bytes)
   if not finish_raster_work(view, request) then
     if path then
@@ -389,8 +402,7 @@ local function finish_page(view, page, request, path, err, bytes)
     return recover_raster(view, page, request.size, err)
   end
   if path then
-    store_page(view, page, request.size, path, bytes)
-    publish_page_cache(view, request, path, bytes)
+    accept_page(view, page, request, path, bytes)
   elseif err and previous then
     previous.failed_size = request.size
   elseif err then
@@ -415,6 +427,46 @@ local function link_cached_page(view, page, request, prefix)
   return true
 end
 
+local function render_page(view, page, request, prefix)
+  view.job = source.raster(
+    view.path,
+    page,
+    prefix,
+    request.size,
+    function(path, err, bytes)
+      finish_page(view, page, request, path, err, bytes)
+    end,
+    request.format
+  )
+end
+
+local function fetch_page(view, page, request, prefix)
+  view.loading, view.raster_work = page, request
+  if request.picture_retry then
+    return render_page(view, page, request, prefix)
+  end
+  local target = prefix .. "." .. request.format
+  local function complete(bytes, cancelled)
+    if
+      not bytes
+      and not cancelled
+      and not view.closed
+      and view.raster_work == request
+    then
+      return render_page(view, page, request, prefix)
+    end
+    request.cached = true
+    finish_page(view, page, request, bytes and target, nil, bytes)
+  end
+  local bytes, job =
+    disk.link(view, page, request.size, request.format, target, complete)
+  if job then
+    view.job = job
+  else
+    complete(bytes)
+  end
+end
+
 local function load_page(view, page, optional, size, picture_retry)
   size = size or raster_size(view, page)
   local prefix = raster_prefix(view, page, size)
@@ -437,17 +489,7 @@ local function load_page(view, page, optional, size, picture_retry)
   -- A retiring render can still clean up its own output after a retry starts.
   view.raster_serial = (view.raster_serial or 0) + 1
   prefix = prefix .. "-" .. view.raster_serial
-  view.loading, view.raster_work = page, request
-  view.job = source.raster(
-    view.path,
-    page,
-    prefix,
-    size,
-    function(path, err, bytes)
-      finish_page(view, page, request, path, err, bytes)
-    end,
-    format
-  )
+  fetch_page(view, page, request, prefix)
 end
 
 local function raster_bytes(entry)
@@ -460,13 +502,17 @@ local function keep_endpoint(view, entry)
 end
 
 local function update_cache(view, wanted)
-  local entries = {}
+  local entries, total = {}, 0
   for page, entry in pairs(view.rasters) do
     if wanted[page] then
       entry.touched = view.tick
     else
       entries[#entries + 1] = entry
+      total = total + raster_bytes(entry)
     end
+  end
+  if #entries <= CACHE_PAGES and total <= CACHE_BYTES then
+    return
   end
   table.sort(entries, function(a, b)
     local first, second = keep_endpoint(view, a), keep_endpoint(view, b)
@@ -493,6 +539,7 @@ local function publish_batch_page(view, batch, page, raster)
   if not raster or not vim.uv.fs_rename(raster.path, target) then
     return false
   end
+  disk.store(view, page, batch.size, target)
   store_page(view, page, batch.size, target, raster.bytes)
   batch.published[page] = true
   while batch.published[batch.next] do
@@ -526,20 +573,29 @@ local function batch_result(view, batch, pages)
   enqueue(view)
 end
 
-local function start_batch(view, first, last, size, optional)
-  local format = raster_format(view, size)
+local function batch_dir(view, first, last, size, format)
   -- Large PNGs go through the single-page writer for faster compression.
   if format == "png" and size > source.fast_png_threshold then
-    return load_page(view, first, optional, size)
+    return
+  end
+  last = disk.batch_end(view, first, last, size, format)
+  if last <= first then
+    return
   end
   local dir = vim.uv.fs_mkdtemp(view.dir .. "/batch-XXXXXX")
+  return dir, last
+end
+
+local function start_batch(view, first, last, size, optional)
+  local format = raster_format(view, size)
+  local dir, stop = batch_dir(view, first, last, size, format)
   if not dir then
     return load_page(view, first, optional, size)
   end
   local batch = {
     dir = dir,
     first = first,
-    last = last,
+    last = stop,
     next = first,
     published = {},
     size = size,
@@ -549,7 +605,7 @@ local function start_batch(view, first, last, size, optional)
   view.job = source.batch(
     view.path,
     first,
-    last,
+    stop,
     dir,
     size,
     batch.format,
@@ -1209,7 +1265,7 @@ local function window_pages(view, win, pane, add)
 end
 
 local function visible_windows(view)
-  local windows = {}
+  local windows, visible = {}, {}
   local tab = api.nvim_get_current_tabpage()
   local preferred = scroll_delay(view) > 0 and view.scroll_win
     or api.nvim_get_current_win()
@@ -1218,6 +1274,7 @@ local function visible_windows(view)
       api.nvim_win_get_tabpage(win) == tab
       and api.nvim_win_get_config(win).relative == ""
     then
+      visible[win] = true
       if win == preferred then
         table.insert(windows, 1, win)
       else
@@ -1225,7 +1282,7 @@ local function visible_windows(view)
       end
     end
   end
-  return windows
+  return windows, visible
 end
 
 local function collect_neighbors(
@@ -1251,7 +1308,7 @@ local function collect_neighbors(
   if backward then
     first, step = before, -1
   end
-  for offset = 0, 2 do
+  for offset = 0, (pane.prefetch_depth or 2) do
     append(first + offset * step, backward)
   end
   local run_end = #adjacent
@@ -1284,6 +1341,8 @@ local function draw_visible(view, windows, queue, add)
     local before, after = window_pages(view, win, pane, add)
     local backward = view.scroll_win == win and view.detail_direction == -1
     local step = view.page_step
+    local ahead = view.scroll_win == win and view.fast_until
+    pane.prefetch_depth = ahead and vim.uv.now() < ahead and 4 or 2
     local run_end = collect_neighbors(
       adjacent,
       pane,
@@ -1374,6 +1433,31 @@ local function reveal_x(pane, slot, x)
   end
 end
 
+local function restore_position(view)
+  local saved = view.resume_position
+  if not saved then
+    return
+  end
+  view.resume_position = nil
+  local win = saved.win
+  if
+    not api.nvim_win_is_valid(win) or api.nvim_win_get_buf(win) ~= view.buf
+  then
+    return
+  end
+  local pane = window_layout(view, win)
+  local slot = pane.pages[math.min(saved.page, view.info.count)]
+  local row = slot.row + math.floor((saved.offset or 0) * slot.height + 0.5)
+  if view.virtual then
+    view.tops[win] = row
+    pane.pan = saved.pan
+  else
+    api.nvim_win_call(win, function()
+      vim.fn.winrestview({ lnum = row, topline = row, col = 0 })
+    end)
+  end
+end
+
 local function reveal_search(view)
   local target = view.search_target
   if not target then
@@ -1407,9 +1491,9 @@ local function reveal_search(view)
 end
 
 refresh = function(view)
-  local windows = visible_windows(view)
+  local windows, showing = visible_windows(view)
   for win, pictures in pairs(view.pictures) do
-    if not vim.tbl_contains(windows, win) then
+    if not showing[win] then
       clear_window_pictures(view, win, pictures)
     end
   end
@@ -1417,6 +1501,7 @@ refresh = function(view)
     return
   end
   arrange(view, windows)
+  restore_position(view)
   reveal_search(view)
   for win, selection in pairs(view.selections) do
     if selection.reveal then
@@ -1445,7 +1530,11 @@ local function mark_motion(view, win, direction)
   end
   view.scroll_win = win
   view.detail_direction = direction
-  view.scrolled_at = vim.uv.now()
+  local now = vim.uv.now()
+  view.fast_until = view.scrolled_at
+    and now - view.scrolled_at < 45
+    and now + 150
+  view.scrolled_at = now
   settle_after_scroll(view)
   enqueue(view, true)
 end
@@ -1938,6 +2027,16 @@ local function current_page(view)
   return layout.page_at(pane.pages, topline(view, win))
 end
 
+local function prepare_step(view, win, direction)
+  -- Whole-page steps have a known landing position. They can prepare
+  -- a full resolution frame even while the key is repeating.
+  view.scroll_win, view.detail_direction = win, direction
+  local now = vim.uv.now()
+  view.fast_until = view.last_step and now - view.last_step < 150 and now + 150
+  view.last_step = now
+  view.scrolled_at = nil
+end
+
 go = function(view, target, direction)
   if not view.info then
     return
@@ -1945,6 +2044,10 @@ go = function(view, target, direction)
   view.detail_direction = nil
   view.page_step = nil
   local page = math.min(math.max(target, 1), view.info.count)
+  local previous = current_page(view)
+  if page ~= previous then
+    reading_store.push(view.history, { page = previous })
+  end
   local win = api.nvim_get_current_win()
   local pane = window_layout(view, win)
   if pane and pane.pages then
@@ -1958,10 +2061,7 @@ go = function(view, target, direction)
       vim.fn.winrestview({ lnum = row, col = 0, topline = row })
     end
     if direction then
-      -- Whole-page steps have a known landing position. They can prepare
-      -- a full resolution frame even while the key is repeating.
-      view.scroll_win, view.detail_direction = win, direction
-      view.scrolled_at = nil
+      prepare_step(view, win, direction)
     end
     enqueue(view)
     return page, row
@@ -2149,11 +2249,31 @@ local function reveal_location(view, request, page)
   end
 end
 
+local function restore_reading(view, win, position)
+  local pane = view.virtual and get_pane(view, win) or view
+  if position.zoom then
+    pane.zoom = clamp_zoom(position.zoom, view.virtual)
+  end
+  view.resume_position = vim.tbl_extend("force", position, { win = win })
+  enqueue(view)
+end
+
 local function metadata_ready(view, info, err)
   local request = view.pending_location
   view.pending_location = nil
   local page = info and request and location_page(view, request, info.count)
+  local saved = not request
+    and not view.reloading
+    and (view.saved_position or reading_store.restore(view))
+  view.saved_position = nil
+  local win = vim.fn.win_findbuf(view.buf)[1]
+  if saved and info and win then
+    page = math.min(saved.page, info.count)
+  end
   start(view, info, err, page)
+  if saved and page and view.graphical then
+    return restore_reading(view, win, saved)
+  end
   if page and view.graphical then
     reveal_location(view, request, page)
   end
@@ -2263,10 +2383,57 @@ local function bind_page_steps(view, map)
   end, "Previous PDF page")
 end
 
+local function position_at(view, win)
+  local page, offset = search_position(view, win)
+  local pane = view.virtual and get_pane(view, win) or view
+  return {
+    page = page,
+    zoom = pane.zoom,
+    pan = pane.pan,
+    offset = view.graphical and math.max(0, math.min(offset or 0, 1)) or 0,
+  }
+end
+
+function M.position(win)
+  local view = views[api.nvim_win_get_buf(win)]
+  if view and view.info then
+    return position_at(view, win)
+  end
+end
+
+function M.resume(win, position)
+  local view = views[api.nvim_win_get_buf(win)]
+  if not view then
+    return
+  end
+  if not view.info then
+    view.saved_position = position
+  elseif view.graphical then
+    restore_reading(view, win, position)
+  else
+    go(view, position.page)
+  end
+end
+
+local function bind_reading(view, map)
+  reading_store.bind(view, map, function()
+    return position_at(view, api.nvim_get_current_win())
+  end, function(position)
+    if not view.info or api.nvim_get_current_buf() ~= view.buf then
+      return
+    end
+    go(view, position.page)
+    if view.graphical and position.zoom then
+      restore_reading(view, api.nvim_get_current_win(), position)
+    end
+  end)
+end
+
 local function map_keys(view)
   local function map(lhs, action, desc)
     vim.keymap.set("n", lhs, action, { buffer = view.buf, desc = desc })
   end
+  bind_reading(view, map)
   search_ui.bind(view, map, search_hooks)
   bind_outline(view, map)
   bind_page_steps(view, map)
@@ -2523,6 +2690,9 @@ local function watch_buffer(view)
     callback = function()
       local win = vim.fn.win_findbuf(view.buf)[1]
       local pane = win and window_layout(view, win)
+      if win and view.info then
+        reading_store.remember(view, position_at(view, win))
+      end
       if (view.virtual or view.cols) and pane and pane.pages then
         if view.virtual then
           view.anchor = { pages = pane.pages, top = topline(view, win) }
@@ -2714,6 +2884,7 @@ function M.open(bufnr, reading)
     close(previous)
   end
   local view = new_view(bufnr, reading)
+  view.reloading = reading ~= nil
   views[bufnr] = view
   local options = vim.bo[bufnr]
   options.buftype = "nofile"

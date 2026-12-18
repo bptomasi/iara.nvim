@@ -185,6 +185,17 @@ function M.split_below()
   require("iara.features.terminal.cursor").place(win)
 end
 
+function M.restore_split(win, directory, nickname)
+  local project = root.from_directory(directory)
+  local record = create({ root = project, cwd = directory, role = "shell" })
+  if record then
+    vim.b[record.bufnr].iara_name = nickname
+    split_sessions[record.id] = true
+    panel.show_split(win, record.bufnr)
+    require("iara.features.terminal.cursor").place(win)
+  end
+end
+
 ---Directory of a named local file buffer, which may be modified.
 ---@return string|nil dir
 ---@return string|nil reason
@@ -224,7 +235,9 @@ end
 ---Picker text: label, status when not running, and the project path,
 ---which tells apart projects whose directories share a name.
 local function describe(record)
-  local text = record.label
+  local buf = record.bufnr
+  local name = buf and vim.api.nvim_buf_is_valid(buf) and vim.b[buf].iara_name
+  local text = name or record.label
   if record.status ~= "running" then
     local code = record.exit_code and (" " .. record.exit_code) or ""
     text = ("%s [%s%s]"):format(text, record.status, code)

@@ -100,6 +100,24 @@ local function patch_text()
   ]])
 end
 
+T["stages and unstages the selected hunk in the real index"] = function()
+  write("service.go", "proposed\nkeep\nNewServeMux()")
+  editor:input(" gS")
+  await_count("git_status", 1)
+  editor:input("D")
+  await_count("git_diff", 1)
+  editor:input("S")
+  local staged = PICKER:format("git_diff")
+    .. "return picker and picker:current() and picker:current().staged"
+  eq(editor:wait(staged, 3000), true)
+  eq(git("show", ":service.go"):match("^proposed"), "proposed")
+  editor:input("S")
+  local unstaged = PICKER:format("git_diff")
+    .. "return picker and picker:current() and not picker:current().staged"
+  eq(editor:wait(unstaged, 3000), true)
+  eq(git("show", ":service.go"):match("^latest"), "latest")
+end
+
 T["shows staged and unstaged diffs and filters files"] = function()
   write("service.go", "staged\nkeep\nNewServeMux()")
   git("add", "--", "service.go")
@@ -455,6 +473,15 @@ T["shows unresolved conflicts in status and hunk previews"] = function()
   await_count("git_diff", 1)
   eq(picker_lua("git_diff", "return picker:current().block.unmerged"), true)
   await_preview("git_diff", "main version")
+  editor:input("q gS")
+  await_count("git_status", 1)
+  editor:input("C")
+  wait_for_tab()
+  eq(editor:lua("return #vim.api.nvim_tabpage_list_wins(0)"), 3)
+  eq(
+    editor:lua("return vim.api.nvim_buf_get_lines(0, 0, 1, false)[1]"),
+    "branch version"
+  )
 end
 
 T["ends diff mode when either comparison pane closes"] = function()

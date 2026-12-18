@@ -226,10 +226,22 @@ end
 ---Best `limit` of two ranked match lists. Ranking the catalog in slices
 ---and merging gives the same result as ranking it at once.
 local function merge_matches(top, matches, limit)
-  local merged = vim.list_extend(vim.list_slice(top), matches)
-  table.sort(merged, ranks_before)
-  for index = #merged, limit + 1, -1 do
-    merged[index] = nil
+  if #top == 0 then
+    return matches
+  end
+  if #top == limit and not ranks_before(matches[1], top[limit]) then
+    return top
+  end
+  local merged, left, right = {}, 1, 1
+  for index = 1, math.min(limit, #top + #matches) do
+    local a, b = top[left], matches[right]
+    if not b or (a and ranks_before(a, b)) then
+      merged[index] = a
+      left = left + 1
+    else
+      merged[index] = b
+      right = right + 1
+    end
   end
   return merged
 end
@@ -273,7 +285,7 @@ local function set_file_records(session, matches)
   local files = session.files
   local previous = files.top
   files.top = merge_matches(previous, matches, FILE_LIMIT + 1)
-  if same_visible_matches(previous, files.top) then
+  if previous == files.top or same_visible_matches(previous, files.top) then
     return
   end
   files.records, files.bytes = {}, 0
@@ -426,12 +438,6 @@ local function group_for(content, path)
   return group
 end
 
----Whether retaining `record` keeps the session within its byte limit.
-local function fits(session, record)
-  local used = session.files.bytes + session.content.bytes
-  return used + record_bytes(record) <= RETAINED_BYTES
-end
-
 local function refuse_content(session)
   truncate_content(session)
   session.content.lane.error = {
@@ -451,13 +457,14 @@ local function add_occurrences(session, path, items)
       if content.lane.count == OCCURRENCE_LIMIT then
         return truncate_content(session)
       end
-      if not fits(session, record) then
+      local bytes = record_bytes(record)
+      if session.files.bytes + content.bytes + bytes > RETAINED_BYTES then
         return refuse_content(session)
       end
       content.seen[record.id] = true
       table.insert(group_for(content, path).records, record)
       content.lane.count = content.lane.count + 1
-      content.bytes = content.bytes + record_bytes(record)
+      content.bytes = content.bytes + bytes
     end
   end
 end
@@ -801,11 +808,20 @@ local function copy_lane(lane)
   }
 end
 
-local function copy_groups(content)
+-- Groups only grow by appending records within a generation. Preserve
+-- older snapshots even when ripgrep returns to a previously seen file.
+local function copy_groups(content, previous)
   local groups = {}
   for index, group in ipairs(content.groups) do
-    groups[index] =
-      { path = group.path, records = vim.list_slice(group.records) }
+    local prior = previous and previous[index]
+    if prior and #prior.records == #group.records then
+      groups[index] = prior
+    else
+      groups[index] = {
+        path = group.path,
+        records = vim.list_slice(group.records),
+      }
+    end
   end
   return groups
 end
@@ -818,8 +834,10 @@ function Session:snapshot(previous)
   local files, content = self.files, self.content
   local same = previous and previous.generation == self.generation
   local same_files = same and previous.files.revision == files.revision
-  local same_content = same
-    and previous.content.lane.count == content.lane.count
+  local groups = same and previous.content.groups
+  if not groups or previous.content.lane.count ~= content.lane.count then
+    groups = copy_groups(content, groups)
+  end
   local same_request = same and previous.request.focus == self.request.focus
   return {
     request = same_request and previous.request or vim.deepcopy(self.request),
@@ -833,7 +851,7 @@ function Session:snapshot(previous)
     },
     content = {
       lane = copy_lane(content.lane),
-      groups = same_content and previous.content.groups or copy_groups(content),
+      groups = groups,
     },
   }
 end
@@ -957,7 +975,7 @@ function Session:refresh()
   rerun(self)
 end
 
-local function quickfix_item(record)
+local function quickfix_item(record, cache)
   local root = record.root == "/" and "" or record.root
   local item = { filename = root .. "/" .. record.path, text = "" }
   if record.kind == "occurrence" then
@@ -965,8 +983,8 @@ local function quickfix_item(record)
     -- Columns count buffer bytes, as the picker jump does.
     local location =
       { path = item.filename, row = record.row, disk_bytes = true }
-    local start = open.buffer_column(location, record.byte_start)
-    local stop = open.buffer_column(location, record.byte_end)
+    local start = open.buffer_column(location, record.byte_start, cache)
+    local stop = open.buffer_column(location, record.byte_end, cache)
     item.lnum, item.end_lnum = record.row + 1, record.row + 1
     item.col, item.end_col = start + 1, stop + 1
     item.vcol, item.text = 0, record.text or ""
@@ -983,9 +1001,9 @@ function Session.to_quickfix(_, records, title)
   if type(records) ~= "table" or type(title) ~= "string" then
     error("search: to_quickfix expects records and a title", 2)
   end
-  local items = {}
+  local items, cache = {}, {}
   for index, record in ipairs(records) do
-    items[index] = quickfix_item(record)
+    items[index] = quickfix_item(record, cache)
   end
   vim.fn.setqflist({}, " ", { title = title, items = items })
   return vim.fn.getqflist({ nr = "$", id = 0 }).id
@@ -1009,6 +1027,10 @@ function Session:close()
     if is_loading(holder) then
       end_lane(holder, "cancelled")
     end
+  end
+  if self.on_close then
+    self.on_close()
+    self.on_close = nil
   end
 end
 

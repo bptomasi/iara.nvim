@@ -40,6 +40,7 @@ local RETAINED = { exited = true, failed = true }
 
 ---@type table<integer, IaraTerminalRecord>
 local records = {}
+local by_buffer = {}
 
 ---Previous transcripts kept after restart, per record id.
 ---@type table<integer, integer[]>
@@ -308,6 +309,7 @@ end
 ---Forget a record and its transcripts, then announce "disposed".
 local function forget(record)
   records[record.id] = nil
+  by_buffer[record.bufnr] = nil
   local old = transcripts[record.id] or {}
   transcripts[record.id] = nil
   local previous = record.status
@@ -389,6 +391,10 @@ local function launch(record)
   -- buffer. Set the context after it has become a terminal.
   vim.b[bufnr].iara_context_root = record.root_path
   vim.bo[bufnr].scrollback = M.LIMITS.scrollback
+  if record.bufnr then
+    by_buffer[record.bufnr] = nil
+  end
+  by_buffer[bufnr] = record
   record.bufnr = bufnr
   record.job = job
   watch_buffer(record.id, bufnr)
@@ -456,10 +462,25 @@ end
 ---Look up the live record by its current buffer without sorting the registry.
 ---@return IaraTerminalRecord|nil record A copy, like get().
 function M.for_buffer(bufnr)
-  for _, record in pairs(records) do
-    if record.bufnr == bufnr then
-      return vim.deepcopy(record)
-    end
+  local record = by_buffer[bufnr]
+  return record and vim.deepcopy(record) or nil
+end
+
+---Only expose display fields on the statusline hot path. In particular,
+---avoid cloning a shell's launch environment on every redraw.
+function M.display(bufnr)
+  local record = by_buffer[bufnr]
+  if record then
+    return {
+      name = record.name,
+      role = record.role,
+      status = record.status,
+      exit_code = record.exit_code,
+      instance = record.instance,
+      program = record.argv[1],
+      cwd = record.cwd,
+      root_path = record.root_path,
+    }
   end
 end
 

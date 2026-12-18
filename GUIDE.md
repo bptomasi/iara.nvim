@@ -301,7 +301,46 @@ it. Select **All** to reset the filter. The details pane explains the
 selected action and its scope. `Enter` focuses that pane and `F1`
 opens Neovim's index of built-in commands.
 
+### Workspaces
+
+Use `Space ws` (`:IaraSave`) to save the current tab. Iara also saves it
+when you quit an interactive session. Choose **Continue** on the start
+screen or press `Space wr` (`:IaraResume`) to reopen it in a new tab.
+Each working directory has its own snapshot.
+
+Snapshots include readable files, split proportions, focus, cursor
+positions, PDF views, and up to 100 hidden files under the directory.
+Docked project shells start fresh in their saved directories. Commands,
+agent sessions, floating windows and unsaved text are excluded. Save
+your changes to disk before quitting.
+
+Snapshots, PDF notes and search queries live under
+`stdpath("state")/workspace`. These local files can include paths,
+search terms and excerpts.
+
+### Universal search
+
+Open `Space p` or `:IaraFind [query]`. Change the first character to
+switch sources in the same prompt.
+
+| Example | Search |
+| --- | --- |
+| `main.go` | Files under the working directory |
+| `@Run` | Document symbols via LSP or Tree-sitter, then buffer lines |
+| `#TODO` | Text in files under the working directory |
+| `>format` | Neovim commands |
+| `:42` | Line 42 in the original buffer |
+| `?terminal` | Global and buffer-local shortcuts |
+| `!deploy` | Neovim command-line history |
+
+For commands and history, Enter fills the command line for review.
+Press Enter again to run it.
+
 ### Search
+
+`Space fH` (`:IaraSearchHistory`) lists up to 20 recent queries per
+working directory. Iara stores filters with each query and excludes
+searches restricted to an explicit result list.
 
 | Key | Command | Action |
 | --- | --- | --- |
@@ -424,6 +463,13 @@ unsaved buffer text, always excludes `.git`, and does not follow
 symlinks.
 
 ### Terminal
+
+In Terminal-Normal mode use `Space tr` to rename a shell, `Space to`
+to open the path under the cursor in a split and `Space t/` to search
+scrollback. With interactive Zsh, `[p` and `]p` move between prompts and
+`Space ty` copies the last completed output still in scrollback. The
+header shows exit status and duration. Commands that finish after at
+least ten seconds in a hidden shell trigger a notification.
 
 | Key | Command | Action |
 | --- | --- | --- |
@@ -571,6 +617,18 @@ earlier or later questions, and `i` edits the draft.
 `y` copies the answer and `o` shows the whole excerpt when one was selected.
 Each follow-up sends the earlier answers and any selected excerpt.
 
+Include unsaved text with `@buffer`, use `@diagnostics` for diagnostics
+or `@git` for the branch and current buffer's Git summary when available.
+`@selection` refers to the excerpt included when opening the popup.
+Use `@src/main.go` or `@"file with spaces.md"` for workspace files.
+Attachments are limited to 16 text inputs totaling 128 KiB per question.
+The sidebar shows request size and input tokens when the CLI reports them.
+
+In the response pane, use `gd` to review the latest answer's fenced
+unified diff for the original file. In the proposal pane, `ga` accepts
+a hunk, `gr` discards it and `q` closes the review. Inspect the working
+buffer and save it manually. Mismatched source lines stop the review.
+
 Open the history with `Space ah` or **Search saved history** in the
 sidebar. Use `i` to search by question,
 source, provider or date. Preview the answer as you move through the
@@ -578,7 +636,8 @@ results. `Enter` focuses the full answer in a rendered Markdown split
 and hides the floating workspace. `Space aq` brings the conversation
 and its draft back. Press `*`
 to mark an answer as a favorite, `b` to filter favorites or `d` to delete
-an entry after confirmation.
+an entry after confirmation. Use `p` to toggle the current project and
+`/` to filter saved answers by literal text. An empty filter clears it.
 Press `go` in the history list or in the saved answer to jump to its
 source. For code, Iara looks for the original line near its recorded
 position. For PDFs, it opens the recorded page and scrolls to the excerpt
@@ -600,8 +659,9 @@ provider's normal settings for the open conversation.
 Each question runs the CLI once with your sign-in. Codex uses its
 read-only sandbox. Claude uses its restricted file-reading tools.
 Iara saves completed questions, answers and their
-source labels in its local state directory. The selected excerpt stays
-in memory. Set `extras = { ai = { history = false } }` to stop saving new
+source labels and workspace paths in its local state directory. The
+selected excerpt stays in memory.
+Set `extras = { ai = { history = false } }` to stop saving new
 answers. Override the backend for `Space ai` and `:IaraAsk` with
 `extras = { ai = { backend = "claude" } }`. `argv` changes the command
 for the configured backend, and `timeout_ms` sets its deadline
@@ -672,6 +732,12 @@ changes. Deleted files go to the system trash.
 | `Space g/` | Search added and removed lines across commit patches |
 | `Space gG` | Search text across local and remote-tracking branches |
 
+From Git status, use `D` for hunks, `H` for history and `C` for a
+three-way conflict review when both sides exist. Use `ga` in either
+side to copy a hunk into the working buffer. Save and stage the
+resolution yourself. In `Space gd`, `S` stages an unstaged text hunk
+or unstages a staged one directly in the Git index.
+
 In `Space gS`, the two status columns represent the index and the
 working tree. Use `Alt-a` for all files, `Alt-s` for staged changes,
 `Alt-u` for unstaged changes, and `Alt-n` for untracked files. The filter
@@ -733,6 +799,17 @@ Use `gg` and `G` to jump to either end and `q` to close the viewer.
 Type `:42<Enter>` or `42G` to jump straight to page 42, or press `gp`
 to open the page prompt.
 The page counter stays in the statusline.
+
+Press `ma` to bookmark a position and `'a` to return. Use any letter.
+`gn` adds a local note to the page or selection and `gm` lists notes and
+marks. Use `Ctrl-o` and `Ctrl-i` to revisit page jumps. Press `gt` for
+the page strip, move with `j/k`, then press Enter to jump or `q` to cancel.
+Thumbnails require graphics support. Toggle presentation with `gP`.
+
+Iara remembers the last reading position and zoom. Rendered pages may
+remain in `stdpath("cache")/pdf-pages` after closing a PDF. The cache
+uses hard links or asynchronous copies across filesystems and trims
+to 64 pages or 128 MiB.
 
 Open the PDF's table of contents with `gO` or `:IaraPDFContents`. The
 panel is centered and uses the same dimensions as the Find files results.
@@ -973,6 +1050,12 @@ tests/                   mini.test suites, helpers, fixtures
 ```
 
 ## Development
+
+`make bench-workflows` checks median headless startup in empty and warm
+profiles, buffer switches, ranking 10,000 paths, search while typing,
+diff previews, synthetic Sixel encoding, tab line redraws with 500 buffers
+and quickfix export. It also reports peak RSS for the benchmark process.
+It does not measure terminal FPS.
 
 ```sh
 scripts/tools.sh   # pinned development tools into .tools/

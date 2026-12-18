@@ -54,6 +54,18 @@ if [[ -o interactive ]]; then
     print -rn -- $'\e]1337;IaraZle=cursor\e\\'
   }
 
+  _iara_command_start() {
+    print -rn -- $'\e]1337;IaraCommand=start\e\\'
+  }
+
+  _iara_command_prompt() {
+    local code=$?
+    print -rn -- $'\e]1337;IaraCommand='"$code"$'\e\\'
+  }
+
+  preexec_functions+=(_iara_command_start)
+  precmd_functions+=(_iara_command_prompt)
+
   _iara_zle_setup() {
     precmd_functions=("${(@)precmd_functions:#_iara_zle_setup}")
     bindkey -v

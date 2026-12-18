@@ -83,7 +83,7 @@ local FILTERS = {
 }
 
 local function conflicted(status)
-  return status:find("^[UAD][UAD]$") ~= nil
+  return status:find("U") ~= nil or status == "AA" or status == "DD"
 end
 
 local function find_status(cwd, ctx)
@@ -160,6 +160,16 @@ local function open_status(picker, current, filter)
   end)
 end
 
+local function bind_review(opts)
+  local review = require("iara.features.git_review")
+  for key, action in pairs({ D = "hunks", H = "history", C = "conflict" }) do
+    opts.actions[action] = review[action]
+    opts.win.list.keys[key] = action
+    opts.win.input.keys[key] = { action, mode = "n" }
+  end
+  return { { "D", "diff" }, { "H", "history" }, { "C", "conflict" } }
+end
+
 local function status_picker(cwd)
   local filter = FILTERS[1]
   local opts = {
@@ -184,7 +194,7 @@ local function status_picker(cwd)
       open_status(picker, item, filter.key)
     end,
   }
-  local hints = {}
+  local hints = bind_review(opts)
   for _, choice in ipairs(FILTERS) do
     local action = "git_filter_" .. choice.key
     local key = "<a-" .. choice.key .. ">"
@@ -326,6 +336,11 @@ function M.diff()
     return browse("git_diff", {
       cwd = cwd,
       title = "Git diffs",
+      actions = { iara_stage = require("iara.features.git_review").stage },
+      win = {
+        list = { keys = { S = "iara_stage" } },
+        input = { keys = { S = { "iara_stage", mode = "n" } } },
+      },
       finder = function(_, ctx)
         return worktree_hunks(cwd, ctx)
       end,
@@ -337,7 +352,7 @@ function M.diff()
           open_hunk(picker, item)
         end)
       end,
-    })
+    }, { { "S", "stage/unstage" } })
   end
 end
 

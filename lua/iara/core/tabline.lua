@@ -27,18 +27,18 @@ local function literal(text)
   return (text:gsub("%%", "%%%%"))
 end
 
+local function listed(buf, current, scope)
+  scope.buf = buf
+  return vim.api.nvim_get_option_value("buflisted", scope)
+    and vim.api.nvim_get_option_value("buftype", scope) == ""
+    and (buf == current or vim.api.nvim_buf_get_name(buf) ~= "")
+end
+
 local function listed_buffers(limit)
-  local api = vim.api
-  local current = api.nvim_get_current_buf()
-  local list = {}
-  local scope = {}
-  for _, bufnr in ipairs(api.nvim_list_bufs()) do
-    scope.buf = bufnr
-    local ordinary = api.nvim_get_option_value("buflisted", scope)
-      and api.nvim_get_option_value("buftype", scope) == ""
-    if
-      ordinary and (bufnr == current or api.nvim_buf_get_name(bufnr) ~= "")
-    then
+  local current = vim.api.nvim_get_current_buf()
+  local list, scope = {}, {}
+  for _, bufnr in ipairs(vim.api.nvim_list_bufs()) do
+    if listed(bufnr, current, scope) then
       table.insert(list, bufnr)
       if limit and #list == limit then
         break
@@ -144,12 +144,40 @@ local function current_index(handles, current)
   return 1
 end
 
+local function seek(handles, current, scope, index, step)
+  while handles[index] and not listed(handles[index], current, scope) do
+    index = index + step
+  end
+  return index
+end
+
+-- fit expands one label at a time on each side. Walk the raw handles
+-- in that order, skipping scratch buffers without inspecting offscreen files.
+local function neighbors(current)
+  local handles, scope = vim.api.nvim_list_bufs(), {}
+  local first = current_index(handles, current)
+  if not listed(current, current, scope) then
+    first = seek(handles, current, scope, 1, 1)
+  end
+  local left, right = first, first
+  return function(position)
+    if position == 0 then
+      return handles[first]
+    end
+    if position < 0 then
+      left = seek(handles, current, scope, left - 1, -1)
+      return handles[left]
+    end
+    right = seek(handles, current, scope, right + 1, 1)
+    return handles[right]
+  end
+end
+
 local function buffer_bar()
   local current = vim.api.nvim_get_current_buf()
-  local buffers = M.buffers()
-  local index = current_index(buffers, current)
-  return fit(index, vim.o.columns, function(position)
-    local bufnr = buffers[position]
+  local neighbor = neighbors(current)
+  return fit(0, vim.o.columns, function(position)
+    local bufnr = neighbor(position)
     if not bufnr then
       return
     end
@@ -212,6 +240,9 @@ end
 
 local function update()
   pending = false
+  if vim.t.iara_presentation then
+    return
+  end
   local wanted = M.wanted_showtabline()
   if vim.o.showtabline ~= wanted then
     vim.o.showtabline = wanted

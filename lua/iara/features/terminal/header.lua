@@ -10,8 +10,8 @@
 ---   hints in the footer.
 ---
 --- Headers are rebuilt on job state changes, focus changes, resizes, and
---- buffer changes of a panel window; terminal output never touches them,
---- so a streaming panel costs nothing extra per line or keystroke.
+--- buffer changes and interactive Zsh command completion. Streaming
+--- output does not require a redraw for each line or keystroke.
 local float = require("iara.core.float")
 local icons = require("iara.core.icons")
 local keymaps = require("iara.features.terminal.keymaps")
@@ -214,6 +214,9 @@ local function docked_left(description, focused, with_cwd)
     table.insert(chunks, { "  " .. cwd, "IaraPanelCwd" })
   end
   table.insert(chunks, { "  " .. state, state_group })
+  if description.result then
+    table.insert(chunks, { "  " .. description.result, "IaraPanelCwd" })
+  end
   return chunks
 end
 
@@ -285,6 +288,9 @@ end
 function M.float_title(description, width, focused)
   local label = icon(description) .. " " .. description.title
   local state, state_group = M.state(description.state)
+  if description.result then
+    label = label .. "  " .. description.result
+  end
   local chip = { " " .. state .. " ", state_group }
   local chunks = float.title(label, focused)
   local fill = width - float.width(chunks) - float.width({ chip }) - 1
@@ -311,7 +317,10 @@ function M.float_footer(description, width, input)
 end
 
 local function set_local(win, name, value)
-  vim.api.nvim_set_option_value(name, value, { win = win, scope = "local" })
+  local scope = { win = win, scope = "local" }
+  if vim.api.nvim_get_option_value(name, scope) ~= value then
+    vim.api.nvim_set_option_value(name, value, scope)
+  end
 end
 
 local function is_floating(win)
@@ -367,6 +376,15 @@ function M.clear(win)
   set_local(win, "winbar", "")
   if is_floating(win) then
     vim.api.nvim_win_set_config(win, { title = "", footer = "" })
+  end
+end
+
+---A command result or rename only affects windows showing this shell.
+function M.refresh_buffer(buf)
+  for _, win in ipairs(vim.fn.win_findbuf(buf)) do
+    if vim.w[win][M.MARK] then
+      M.decorate(win)
+    end
   end
 end
 

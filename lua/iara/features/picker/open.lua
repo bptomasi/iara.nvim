@@ -40,16 +40,33 @@ local function bom_stripped(bufnr, path)
   return vim.bo[bufnr].bomb or disk_has_bom(path)
 end
 
----Loaded buffer of `path`; bufnr() would read the path as a pattern.
-local function loaded_buffer(path)
-  for _, bufnr in ipairs(vim.api.nvim_list_bufs()) do
-    if
-      vim.api.nvim_buf_is_loaded(bufnr)
-      and vim.api.nvim_buf_get_name(bufnr) == path
-    then
-      return bufnr
+-- Use exact names. bufnr() would treat a path as a pattern.
+local function loaded_paths()
+  local paths = {}
+  for _, buf in ipairs(vim.api.nvim_list_bufs()) do
+    if vim.api.nvim_buf_is_loaded(buf) then
+      paths[vim.api.nvim_buf_get_name(buf)] = buf
     end
   end
+  return paths
+end
+
+-- Quickfix passes a cache scoped to one synchronous export. A jump
+-- already knows its target buffer and needs no index or retained state.
+local function disk_offset(location, cache)
+  local buf, path = location.bufnr, location.path
+  if buf then
+    path = path or vim.api.nvim_buf_get_name(buf)
+    return bom_stripped(buf, path) and #BOM or 0
+  end
+  cache = cache or {}
+  cache.buffers = cache.buffers or loaded_paths()
+  cache.offsets = cache.offsets or {}
+  if not cache.offsets[path] then
+    local stripped = bom_stripped(cache.buffers[path], path)
+    cache.offsets[path] = stripped and #BOM or 0
+  end
+  return cache.offsets[path]
 end
 
 ---Byte column of `location` in the text Neovim shows for its file: a
@@ -57,21 +74,14 @@ end
 ---jump and the quickfix export both convert through it.
 ---@param location IaraPickerLocation
 ---@param col integer? Column to convert instead of `location.col`.
+---@param cache table? Shared only within one synchronous export.
 ---@return integer column Zero-based, never negative.
-function M.buffer_column(location, col)
+function M.buffer_column(location, col, cache)
   local column = col or location.col or 0
   if not location.disk_bytes or location.row ~= 0 or column == 0 then
     return column
   end
-  local bufnr = location.bufnr
-  if not bufnr and location.path then
-    bufnr = loaded_buffer(location.path)
-  end
-  local path = location.path or vim.api.nvim_buf_get_name(bufnr)
-  if bom_stripped(bufnr, path) then
-    column = math.max(column - #BOM, 0)
-  end
-  return column
+  return math.max(column - disk_offset(location, cache), 0)
 end
 
 local function target_buffer(location)

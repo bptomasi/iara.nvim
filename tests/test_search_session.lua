@@ -732,6 +732,20 @@ T["errors"]["raises for a malformed request"] = function()
   end, "absolute")
 end
 
+T["incremental snapshots share only unchanged groups"] = function()
+  local session = new_session({ mode = "content", query = "needle" })
+  local previous = settle(session)
+  local groups = previous.content.groups
+  local first = session.content.groups[1]
+  local before = #groups[1].records
+  table.insert(first.records, first.records[1])
+  session.content.lane.count = session.content.lane.count + 1
+  local current = session:snapshot(previous).content.groups
+  eq(#groups[1].records, before)
+  eq(#current[1].records, before + 1)
+  eq(current[2] == groups[2], true)
+end
+
 T["quickfix"] = MiniTest.new_set()
 
 local function quickfix_items(id)

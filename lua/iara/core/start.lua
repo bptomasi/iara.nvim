@@ -203,8 +203,23 @@ end
 local function collect(bufnr)
   local root = project_root(bufnr)
   local name = vim.fs.basename(root)
+  local actions = M.available()
+  if vim.fn.exists(":IaraResume") == 2 then
+    local saved = require("iara.core.state").read("tabs", vim.fn.getcwd())
+    if saved and saved.layout then
+      table.insert(actions, 1, {
+        key = "s",
+        icon = icons.ACTIONS.recent,
+        command = "IaraResume",
+        label = ("Continue  ·  %d files  ·  %d shells"):format(
+          saved.files,
+          saved.shells
+        ),
+      })
+    end
+  end
   return {
-    actions = M.available(),
+    actions = actions,
     project = name ~= "" and name or root,
     branch = M.branch(root),
     files = M.recent_files(root, M.RECENT_LIMIT),

@@ -1209,6 +1209,36 @@ T["history survives the popup and opens at the selected answer"] = function()
   )
 end
 
+T["history combines answer text and project filters"] = function()
+  start()
+  local result = run([[
+    local history = require("iara.extras.ai.history")
+    local function save(question, answer, workspace)
+      assert(history.save({
+        question = question, answer = answer, backend = "codex",
+        workspace = workspace,
+      }, "sample.lua"))
+    end
+    save("one", "Needle", "/here")
+    save("two", "Needle", "/elsewhere")
+    save("three", "different", "/here")
+    local opts
+    package.loaded.snacks = {
+      picker = { pick = function(config) opts = config end },
+    }
+    require("iara.extras.ai.history_picker").open("", nil, "/here")
+    assert(vim.wait(1000, function() return opts end))
+    vim.ui.input = function(_, done) done("needle") end
+    local picker = { find = function() end }
+    opts.actions.iara_project_answers(picker)
+    assert(#opts.finder() == 2)
+    opts.actions.iara_answer_text(picker)
+    assert(vim.wait(1000, function() return #opts.finder() == 1 end))
+    return opts.finder()[1].title
+  ]])
+  eq(result, "one")
+end
+
 local HISTORY_PREVIEW_PROBE = [[
     local history = require("iara.extras.ai.history")
     local function save(question)

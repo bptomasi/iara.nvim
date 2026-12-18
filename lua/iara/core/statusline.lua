@@ -474,16 +474,34 @@ local function redraw()
   end
 end
 
----Refresh the cached parts of `bufnr` and redraw.
-local function refresh(bufnr)
-  if not vim.api.nvim_buf_is_valid(bufnr) then
-    return
+-- A server can publish diagnostics for many files in one event loop
+-- turn. Count once per changed buffer and request a single redraw.
+local dirty = {}
+local pending = false
+
+local function flush()
+  pending = false
+  for buf in pairs(dirty) do
+    dirty[buf] = nil
+    if vim.api.nvim_buf_is_valid(buf) then
+      diagnostics_cache[buf] = M.diagnostics_text(buf)
+    end
   end
-  diagnostics_cache[bufnr] = M.diagnostics_text(bufnr)
   redraw()
 end
 
+local function schedule_refresh(args)
+  if args.event == "DiagnosticChanged" then
+    dirty[args.buf] = true
+  end
+  if not pending then
+    pending = true
+    vim.schedule(flush)
+  end
+end
+
 local function forget(bufnr)
+  dirty[bufnr] = nil
   diagnostics_cache[bufnr] = nil
   file_cache[bufnr] = nil
   trusted_cache[bufnr] = nil
@@ -502,11 +520,7 @@ local function create_autocmds(group)
   autocmd("ModeChanged", { group = group, callback = redraw })
   autocmd({ "DiagnosticChanged", "LspAttach", "LspDetach" }, {
     group = group,
-    callback = function(args)
-      vim.schedule(function()
-        refresh(args.buf)
-      end)
-    end,
+    callback = schedule_refresh,
   })
   autocmd("BufWipeout", {
     group = group,

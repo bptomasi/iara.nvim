@@ -245,7 +245,12 @@ function M.decoder(name)
     else
       local handler = handlers[event.type]
       result = handler and handler(state, event) or {}
+      local usage = event.usage
+      if type(usage) == "table" and type(usage.input_tokens) == "number" then
+        state.tokens = usage.input_tokens
+      end
     end
+    result.tokens = state.tokens
     if result.text == "" then
       result.text = nil
     end

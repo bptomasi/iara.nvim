@@ -160,8 +160,17 @@ end
 ---otherwise).
 ---@param config table Composed configuration.
 function M.setup(config)
-  local user_keymaps = type(config) == "table" and config.keymaps or nil
-  create_mappings(type(user_keymaps) == "table" and user_keymaps or {})
+  vim.api.nvim_create_user_command("IaraSearchHistory", function()
+    require("iara.features.search").history()
+  end, { desc = "Browse recent searches here" })
+  local keys = type(config) == "table" and config.keymaps
+  keys = type(keys) == "table" and keys or {}
+  if keys["n <leader>fH"] == nil then
+    vim.keymap.set("n", "<leader>fH", "<cmd>IaraSearchHistory<CR>", {
+      desc = "Recent searches",
+    })
+  end
+  create_mappings(keys)
   create_commands()
 end
 

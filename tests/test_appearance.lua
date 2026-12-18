@@ -161,6 +161,27 @@ T["a statusline shows the project of the window being drawn"] = function()
   eq(text:find("second (git)", 1, true), nil)
 end
 
+T["bursts recount diagnostics once per changed buffer"] = function()
+  setup()
+  local calls = child.lua([[
+    local status = require("iara.core.statusline")
+    local original = status.diagnostics_text
+    local count = 0
+    status.diagnostics_text = function(buf)
+      count = count + 1
+      return original(buf)
+    end
+    local other = vim.api.nvim_create_buf(true, false)
+    for _ = 1, 10 do
+      vim.api.nvim_exec_autocmds("DiagnosticChanged", { buffer = 0 })
+      vim.api.nvim_exec_autocmds("DiagnosticChanged", { buffer = other })
+    end
+    vim.wait(50)
+    return count
+  ]])
+  eq(calls, 2)
+end
+
 T["diagnostic counts appear and disappear with diagnostics"] = function()
   setup()
   edit("init.lua")
@@ -467,7 +488,7 @@ end
 T["the tab line formats only labels near the current buffer"] = function()
   setup()
   edit("active.lua")
-  local count = child.lua([[
+  local count, reads = unpack(child.lua([[
     vim.o.columns = 80
     for index = 1, 100 do
       vim.cmd.badd(("buffer-%03d.lua"):format(index))
@@ -479,10 +500,20 @@ T["the tab line formats only labels near the current buffer"] = function()
       calls = calls + 1
       return original(path)
     end
+    local get = vim.api.nvim_get_option_value
+    local reads = 0
+    vim.api.nvim_get_option_value = function(name, opts)
+      if name == "buflisted" then
+        reads = reads + 1
+      end
+      return get(name, opts)
+    end
     require("iara.core.tabline").render()
+    vim.api.nvim_get_option_value = get
     icons.file = original
-    return calls
-  ]])
+    return { calls, reads }
+  ]]))
+  eq(reads < 10, true)
   eq(count > 0 and count < 10, true)
   match(tab_text(), "active%.lua")
 end

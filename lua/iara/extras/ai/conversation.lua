@@ -25,6 +25,8 @@ local INSTRUCTIONS = table.concat({
   "Use tools only to read, list, or search files. Do not edit files,",
   "run project code, or access files outside the workspace.",
   "Answer in concise Markdown. Cite file paths and lines when useful.",
+  "When proposing edits, use a fenced diff with unified hunks and",
+  "--- a/path and +++ b/path headers for the open file.",
 }, "\n")
 
 ---@class IaraAiTurn
@@ -88,6 +90,14 @@ end
 ---@return IaraError|nil err Code "too_large".
 function M.request_text(conversation, question)
   local parts = { INSTRUCTIONS }
+  local context, err =
+    require("iara.extras.ai.mentions").expand(conversation, question)
+  if not context then
+    return nil, failure("context", err)
+  end
+  if context ~= "" then
+    table.insert(parts, context)
+  end
   if conversation.cwd then
     parts[#parts + 1] = "Workspace directory: "
       .. vim.fn.strtrans(conversation.cwd)
@@ -163,6 +173,7 @@ local function stdout_stream(conversation, turn, handlers)
       local parts, size = {}, #turn.answer
       for _, line in ipairs(lines) do
         local event = decode(line)
+        turn.tokens = event.tokens
         turn.error = event.error or turn.error
         if event.text then
           size = size + #event.text
@@ -260,6 +271,8 @@ function M.ask(conversation, question, handlers)
   end
   local turn = {
     question = question,
+    workspace = conversation.cwd,
+    bytes = #stdin,
     answer = "",
     status = "running",
     backend = conversation.backend,

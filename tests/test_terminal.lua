@@ -435,6 +435,54 @@ T["editor yanks go to the system clipboard provider"] = function()
   wait_clipboard("copied")
 end
 
+T["workspace restores a fresh shell in its live directory"] = function()
+  local session = open_zsh()
+  local dir = helpers.temp_dir()
+  child.type_keys("i", "cd " .. vim.fn.shellescape(dir), "<CR>")
+  local result = run(
+    [[
+    local path = ...
+    local workspace = require("iara.features.workspace")
+    local output = require("iara.features.terminal.output")
+    local record = registry.for_buffer(vim.api.nvim_get_current_buf())
+    assert(vim.wait(3000, function()
+      return output.directory(record) == path
+    end))
+    vim.b.iara_name = "dev"
+    assert(workspace.save(true))
+    workspace.resume()
+    local buf = vim.api.nvim_get_current_buf()
+    local restored = registry.for_buffer(buf)
+    return { buf, restored.cwd, vim.b.iara_name }
+  ]],
+    dir
+  )
+  eq(result[1] ~= session.buf, true)
+  eq(result[2], dir)
+  eq(result[3], "dev")
+end
+
+T["Zsh records the exit status and copies just the output"] = function()
+  local session = open_zsh()
+  child.type_keys("i", "echo example", "<CR>")
+  eq(
+    run(
+      [[
+    local buf = ...
+    return vim.wait(3000, function()
+      return vim.b[buf].iara_result ~= nil
+    end, 10)
+  ]],
+      session.buf
+    ),
+    true
+  )
+  child.type_keys("<Esc>")
+  eq(wait_mode("nt"), "nt")
+  child.type_keys("<Space>ty")
+  eq(child.fn.getreg('"'), "example\n")
+end
+
 T["zsh yanks reach the clipboard and keep the shell register"] = function()
   if vim.fn.executable("base64") == 0 then
     MiniTest.skip("base64 is unavailable")

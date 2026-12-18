@@ -826,6 +826,20 @@ local function start_terminal_for_shortcuts(shell, target)
   end
 end
 
+local function wait_for_leader_trigger()
+  -- Which-key schedules its trigger after BufEnter. Terminal-Normal mode
+  -- alone does not guarantee that a single Space can open the menu yet.
+  eq(
+    wait_for(function(c)
+      return c:lua([[
+      local key = vim.fn.maparg(" ", "n", false, true)
+      return key.desc == "which-key-trigger"
+    ]])
+    end),
+    true
+  )
+end
+
 local terminal_shortcuts = MiniTest.new_set({
   parametrize = { { "sh" }, { "zsh" } },
 })
@@ -834,6 +848,7 @@ T["terminal shortcuts"] = terminal_shortcuts
 terminal_shortcuts["leader opens real pickers"] = function(shell)
   local target = "terminal-shortcut-target.txt"
   start_terminal_for_shortcuts(shell, target)
+  wait_for_leader_trigger()
   child:input("<Space>")
   eq(has(child:wait_screen("Esc close"), "Esc close"), true)
   child:input("ff")

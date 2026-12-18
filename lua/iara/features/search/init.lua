@@ -12,9 +12,27 @@ local M = {}
 
 local UI_MODULE = "iara.features.search.ui"
 
----@type table|nil Session opened last, kept after close for resume.
-local last = nil
+-- Keep only the controls needed to resume. A closed session can hold
+-- thousands of records and match groups in its last snapshot.
+local active, last
 local leave_registered = false
+
+local function remember()
+  if active then
+    require("iara.features.search.query_history").save(last.cwd, last.request)
+  end
+end
+
+local function finish()
+  if active then
+    active:close()
+  end
+end
+
+function M.history()
+  remember()
+  require("iara.features.search.query_history").open()
+end
 
 local function close_on_leave()
   if leave_registered then
@@ -23,11 +41,7 @@ local function close_on_leave()
   leave_registered = true
   vim.api.nvim_create_autocmd("VimLeavePre", {
     group = vim.api.nvim_create_augroup("IaraSearch", { clear = true }),
-    callback = function()
-      if last then
-        last:close()
-      end
-    end,
+    callback = finish,
   })
 end
 
@@ -39,17 +53,24 @@ local function present(session)
       "Iara: search UI is unavailable: " .. detail,
       vim.log.levels.WARN
     )
-    return
+    return session:close()
   end
   ui.open(session)
 end
 
-local function start(request, search_root)
+local function start(request, search_root, cwd)
+  finish()
   local session = session_module.new(request, search_root, true)
-  if last then
-    last:close()
+  active = session
+  last = {
+    request = session.request,
+    root = session.root,
+    cwd = cwd or vim.fn.getcwd(),
+  }
+  session.on_close = function()
+    remember()
+    active = nil
   end
-  last = session
   close_on_leave()
   present(session)
   return session
@@ -88,11 +109,9 @@ end
 ---@return table|nil session
 function M.resume()
   if not last then
-    vim.notify("Iara: no search to resume", vim.log.levels.INFO)
-    return nil
+    return require("iara.features.search.query_history").open(true)
   end
-  local previous = last:snapshot()
-  return start(previous.request, previous.root)
+  return start(last.request, last.root, last.cwd)
 end
 
 return M

@@ -138,6 +138,9 @@ end
 
 ---@type table<string, IaraKeymap>
 M.DEFAULTS = {
+  ["n <leader>ws"] = { "<cmd>IaraSave<CR>", desc = "Save workspace" },
+  ["n <leader>wr"] = { "<cmd>IaraResume<CR>", desc = "Restore workspace" },
+  ["n <leader>p"] = { "<cmd>IaraFind<CR>", desc = "Universal search" },
   ["i <BS>"] = { backspace, expr = true, desc = "Delete an empty pair" },
   ["n <Esc>"] = { "<cmd>nohlsearch<CR>", desc = "Clear search highlight" },
   ["n ;"] = { ":", desc = "Enter command line" },
@@ -263,6 +266,28 @@ function M.resolve(user)
   return resolved, problems
 end
 
+local function workspace_commands()
+  local function workspace()
+    return require("iara.features.workspace")
+  end
+  vim.api.nvim_create_user_command("IaraSave", function()
+    workspace().save()
+  end, { desc = "Save the current workspace" })
+  vim.api.nvim_create_user_command("IaraResume", function()
+    workspace().resume()
+  end, { desc = "Restore the last workspace in a new tab" })
+  vim.api.nvim_create_user_command("IaraFind", function(args)
+    require("iara.features.universal").open(args.args)
+  end, { nargs = "*", desc = "Search files, text, symbols and commands" })
+  vim.api.nvim_create_autocmd("VimLeavePre", {
+    callback = function()
+      if #vim.api.nvim_list_uis() > 0 then
+        workspace().save(true)
+      end
+    end,
+  })
+end
+
 local did_setup = false
 
 ---Define the default mappings merged with `config.keymaps`, once.
@@ -273,6 +298,7 @@ function M.setup(config)
   end
   did_setup = true
   guard_comments()
+  workspace_commands()
   vim.api.nvim_create_user_command("IaraKeys", function(args)
     require("iara.features.keymap_help").open(args.args)
   end, { nargs = "*", desc = "Show a searchable keyboard shortcut guide" })

@@ -31,6 +31,9 @@ options and recovery.
 
 ## Features
 
+- Save your splits with `Space ws` and restore them with `Space wr`.
+- Press `Space p` for [universal search](GUIDE.md#universal-search).
+  Try `#TODO` for text, `@Run` for symbols or `?terminal` for shortcuts.
 - Find files with `Space ff` and search their contents with `Space fw`.
   Narrow by directory or glob, preview matches, and send them to quickfix.
 - Browse the current file's directory in Oil with `Space d`.

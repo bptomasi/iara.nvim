@@ -62,7 +62,7 @@ local function record_title(record)
   end
   -- The main terminal is "Terminal"; extra shells count on from it.
   local number = record.role == "main" and 1 or record.instance + 1
-  local shell = program(record.argv[1])
+  local shell = program(record.program)
   return ("%s · %s%s"):format(
     numbered("Terminal", number),
     shell,
@@ -81,7 +81,7 @@ function M.describe(bufnr)
   if vim.bo[bufnr].buftype ~= "terminal" then
     return nil
   end
-  local record = registry.for_buffer(bufnr)
+  local record = registry.display(bufnr)
   if not record then
     local name = vim.api.nvim_buf_get_name(bufnr)
     local shell = native_program(name)
@@ -95,8 +95,9 @@ function M.describe(bufnr)
   end
   return {
     kind = record.role == "agent" and "agent" or "terminal",
-    title = record_title(record),
+    title = vim.b[bufnr].iara_name or record_title(record),
     state = state_of(record),
+    result = vim.b[bufnr].iara_result,
     cwd = record.cwd,
   }
 end

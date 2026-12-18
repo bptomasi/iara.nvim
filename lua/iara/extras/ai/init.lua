@@ -168,7 +168,7 @@ function M.history(query)
     if popup and current == popup then
       require("iara.extras.ai.popup").hide(popup)
     end
-  end)
+  end, popup and popup.conversation.cwd or project_dir(0))
 end
 
 local function record_answer(turn, label, origin)
@@ -186,6 +186,7 @@ local function open_popup(context, excerpt, payload, requested)
     payload = payload,
     cwd = cwd,
     source_file = source_file(excerpt.bufnr, cwd),
+    source_buf = excerpt.bufnr,
     backend = name,
     command = command,
     timeout_ms = options.timeout_ms,
@@ -195,7 +196,6 @@ local function open_popup(context, excerpt, payload, requested)
     conversation = conversation,
     title = backend.BACKENDS[name].title,
     location = excerpt.location,
-    -- A linewise excerpt ends with a line break; show no empty line.
     excerpt = excerpt.text
         and vim.split(excerpt.text:gsub("\n$", ""), "\n", { plain = true })
       or {},
